@@ -123,7 +123,7 @@ export function Chat({ initialId }: { initialId?: string }) {
               >
                 <KeyRound className="size-4 shrink-0" aria-hidden />
                 <span className="flex-1">
-                  Add your OpenRouter API key in <strong className="font-semibold">Settings</strong> to start asking questions.
+                  Add your OpenRouter API key in <strong className="font-semibold">Settings</strong> to index your documents and start asking questions.
                 </span>
                 <span aria-hidden>→</span>
               </Link>

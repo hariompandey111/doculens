@@ -38,15 +38,17 @@ export function toKeywordQuery(question: string): string | null {
 /**
  * Hybrid search over the user's current document versions: vector similarity (meaning) and
  * full-text search (exact terms: clause numbers, product codes, names), fused with reciprocal
- * rank fusion. Runs under the user's id, so row-level security also limits it to their rows.
+ * rank fusion. The question is embedded with the user's own key. Runs under the user's id, so
+ * row-level security also limits it to their rows.
  */
 export async function retrieve(
   userId: string,
+  apiKey: string,
   query: string,
-  opts: { documentIds?: string[]; limit?: number } = {},
+  opts: { documentIds?: string[]; limit?: number; signal?: AbortSignal } = {},
 ): Promise<RetrievalResult> {
   const limit = opts.limit ?? 8;
-  const vector = toVector(await embedQuery(query));
+  const vector = toVector(await embedQuery(apiKey, query, opts.signal));
   const keywords = toKeywordQuery(query);
   const docFilter = opts.documentIds?.length ? opts.documentIds : null;
 

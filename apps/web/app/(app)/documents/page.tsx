@@ -5,13 +5,24 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import useSWR, { useSWRConfig, type ScopedMutator } from "swr";
 import type { DocumentDetailDTO, DocumentDTO, DocumentVersionDTO } from "@doclens/shared";
+import { useShell } from "@/components/AppShell";
 import { FileIcon } from "@/components/FileIcon";
 import { Badge, Button, ConfirmButton, ErrorNote, Tag } from "@/components/ui";
 import { api, ApiError, fetcher } from "@/lib/api";
 
 const ACCEPT = ".pdf,.docx,.txt,.md,.markdown";
 
+const indexing = (v: DocumentVersionDTO | null) => v?.status === "queued" || v?.status === "processing";
+
+/** The live version is being indexed again in place (after a change of search model). */
+const reindexing = (d: DocumentDTO) => !d.pendingVersion && indexing(d.currentVersion);
+
+/** A failed upload, or a live version whose re-indexing failed (it is searchable no more). */
+const failedVersion = (d: DocumentDTO) =>
+  d.pendingVersion?.status === "failed" ? d.pendingVersion : !d.pendingVersion && d.currentVersion?.status === "failed" ? d.currentVersion : null;
+
 const busy = (d: DocumentDTO) =>
+  reindexing(d) ||
   d.pendingVersion?.status === "queued" ||
   d.pendingVersion?.status === "processing" ||
   d.summaryStatus === "pending" ||
@@ -193,10 +204,13 @@ export default function DocumentsPage() {
   );
 }
 
-function Status({ doc }: { doc: DocumentDTO }) {
+function Status({ doc, hasKey }: { doc: DocumentDTO; hasKey: boolean }) {
   const pending = doc.pendingVersion;
   const current = doc.currentVersion;
   if (pending?.status === "failed") return <Badge tone="bad" dot>{current ? "New version failed" : "Failed"}</Badge>;
+  if (failedVersion(doc)) return <Badge tone="bad" dot>Re-indexing failed</Badge>;
+  if (!hasKey && (pending || reindexing(doc))) return <Badge tone="warn" dot>Waiting for API key</Badge>;
+  if (reindexing(doc)) return <Badge tone="iris" dot pulse>Re-indexing</Badge>;
   if (pending) {
     const label = pending.status === "queued" ? "Queued" : "Processing";
     return (
@@ -214,6 +228,7 @@ function Status({ doc }: { doc: DocumentDTO }) {
 
 function DocumentCard({ doc }: { doc: DocumentDTO }) {
   const { mutate } = useSWRConfig();
+  const { user } = useShell();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
@@ -223,7 +238,9 @@ function DocumentCard({ doc }: { doc: DocumentDTO }) {
   const current = doc.currentVersion;
   const pending = doc.pendingVersion;
   const shown = current ?? pending;
-  const processing = pending && pending.status !== "failed";
+  const failed = failedVersion(doc);
+  const processing = (pending && pending.status !== "failed") || reindexing(doc);
+  const waiting = (pending && pending.status !== "failed") || reindexing(doc) ? (pending ?? current) : null;
 
   async function act(fn: () => Promise<unknown>) {
     setError("");
@@ -252,7 +269,7 @@ function DocumentCard({ doc }: { doc: DocumentDTO }) {
               <ChevronRight className={`size-4 shrink-0 text-ink-400 transition ${open ? "rotate-90" : ""}`} aria-hidden />
               <span className="truncate">{doc.title}</span>
             </button>
-            <Status doc={doc} />
+            <Status doc={doc} hasKey={user.hasApiKey} />
           </div>
           <p className="mt-1 truncate pl-5.5 text-[13px] text-ink-500">
             {shown && `${shown.filename} · ${size(shown.sizeBytes)}${shown.pageCount ? ` · ${shown.pageCount} pages` : ""} · ${ago(doc.updatedAt)}`}
@@ -260,18 +277,32 @@ function DocumentCard({ doc }: { doc: DocumentDTO }) {
           {pending && pending.status !== "failed" && current && (
             <p className="mt-1 pl-5.5 text-xs text-ink-500">Answers use version {current.versionNo} until the new one is ready.</p>
           )}
+          {reindexing(doc) && user.hasApiKey && (
+            <p className="mt-1 pl-5.5 text-xs text-ink-500">Being indexed again for improved search. Answers can use it when this finishes.</p>
+          )}
+          {waiting && !user.hasApiKey && (
+            <p className="mt-1 pl-5.5 text-xs text-amber-800">
+              Documents are indexed with your OpenRouter key.{" "}
+              <Link href="/settings" className="font-medium underline underline-offset-2 hover:text-amber-950">
+                Add it in Settings
+              </Link>{" "}
+              to make this one searchable.
+            </p>
+          )}
+          {waiting?.error && user.hasApiKey && <p className="mt-1 pl-5.5 text-xs text-ink-500">{waiting.error}</p>}
         </div>
       </div>
 
-      {(pending?.status === "failed" || doc.flags.length > 0 || (current?.warnings.length ?? 0) > 0) && (
+      {(failed || doc.flags.length > 0 || (current?.warnings.length ?? 0) > 0) && (
         <div className="space-y-2 px-4 pb-4 sm:px-5">
-          {pending?.status === "failed" && (
+          {failed && (
             <div className="flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-800 ring-1 ring-red-200/70">
               <span className="min-w-0 flex-1">
-                {pending.filename}: {pending.error}
-                {current && ` Answers still use version ${current.versionNo}.`}
+                {failed.filename}: {failed.error}
+                {failed === pending && current && ` Answers still use version ${current.versionNo}.`}
+                {failed === current && " Answers cannot use this document until it is indexed again."}
               </span>
-              <Button size="sm" onClick={() => act(() => api(`/api/documents/${doc.id}/versions/${pending.id}/retry`, { method: "POST" }))}>
+              <Button size="sm" onClick={() => act(() => api(`/api/documents/${doc.id}/versions/${failed.id}/retry`, { method: "POST" }))}>
                 <RefreshCw className="size-3.5" aria-hidden /> Retry
               </Button>
             </div>

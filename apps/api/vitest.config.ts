@@ -16,7 +16,6 @@ export default defineConfig({
       DATABASE_URL: "postgres://doclens_app:app-local-only@localhost:5433/doclens_test",
       APP_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
       STORAGE_DIR: join(tmpdir(), "doclens-test-storage"),
-      MODEL_CACHE_DIR: join(import.meta.dirname, ".model-cache"),
       AUTH_RATE_LIMIT: "1000",
       CHAT_RATE_LIMIT: "1000",
       UPLOAD_RATE_LIMIT: "1000",

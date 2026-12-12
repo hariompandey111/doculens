@@ -1,12 +1,11 @@
 import { sql } from "./db/client.js";
-import { warmUp } from "./ingest/embed.js";
 import { housekeeping, runNextJob } from "./jobs.js";
 import { logger } from "./lib/logger.js";
 import { assertEncryptionReady } from "./lib/secret-box.js";
 
 /**
  * Background worker: indexes uploaded versions and writes document summaries. A separate process
- * from the API because embedding is CPU-bound and would stall chat requests. Work is claimed with
+ * from the API so that parsing large files does not stall chat requests. Work is claimed with
  * FOR UPDATE SKIP LOCKED, so several workers can run side by side.
  */
 
@@ -15,8 +14,6 @@ const IDLE_MS = 1000;
 
 async function main() {
   assertEncryptionReady();
-  logger.info("worker: loading embedding model");
-  await warmUp();
   logger.info("worker: ready");
   await housekeeping();
   const timer = setInterval(housekeeping, 60 * 60_000);

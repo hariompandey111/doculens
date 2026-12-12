@@ -14,6 +14,8 @@ interface UserRow {
   chatModel: string | null;
 }
 
+export const KEY_UNREADABLE = "Your saved OpenRouter key can no longer be read. Save it again in Settings.";
+
 // A real hash, so that logging in with an unknown email costs the same time as a wrong password.
 const DUMMY_HASH = hash("not-a-real-password-just-for-timing");
 
@@ -82,10 +84,19 @@ export async function setChatModel(userId: string, model: string): Promise<void>
   await sql`update users set chat_model = ${model} where id = ${userId}`;
 }
 
-/** The user's own OpenRouter key, decrypted for one request. Null if none is saved. */
+/**
+ * The user's own OpenRouter key, decrypted for one request. Null if none is saved. A key that
+ * cannot be decrypted (the server's APP_ENCRYPTION_KEY changed since it was saved) is reported to
+ * the user, who can save it again.
+ */
 export async function getApiKey(userId: string): Promise<string | null> {
   const [row] = await sql<{ apiKeyEnc: string | null }[]>`select api_key_enc from users where id = ${userId}`;
-  return row?.apiKeyEnc ? decryptSecret(row.apiKeyEnc) : null;
+  if (!row?.apiKeyEnc) return null;
+  try {
+    return decryptSecret(row.apiKeyEnc);
+  } catch {
+    throw new HttpError(400, KEY_UNREADABLE, "api_key_unreadable");
+  }
 }
 
 export async function requireApiKey(userId: string): Promise<string> {

@@ -1,12 +1,18 @@
 import { readFile } from "node:fs/promises";
 import { config } from "../config.js";
 import { toVector, withUser } from "../db/client.js";
+import { HttpError } from "../lib/http.js";
 import { logger } from "../lib/logger.js";
+import { LlmError } from "../llm/openrouter.js";
 import { deleteFiles, filePath } from "../services/storage.js";
 import { getApiKey } from "../services/users.js";
 import { chunkBlocks } from "./chunk.js";
-import { embedPassages } from "./embed.js";
+import { EmbeddingError, embedPassages } from "./embed.js";
 import { parseFile, scanForFlags } from "./index.js";
+
+/** Matches the attempt limit in claim_next_version(). */
+const MAX_ATTEMPTS = 3;
+const TRANSIENT = new Set<LlmError["code"]>(["rate_limited", "provider_error", "no_provider"]);
 
 /** Errors whose message is written for the user (shown on the document). */
 export class IngestError extends Error {}
@@ -15,6 +21,7 @@ interface Claimed {
   id: string;
   documentId: string;
   versionNo: number;
+  attempts: number;
   mimeType: string;
   storageKey: string | null;
   title: string;
@@ -31,7 +38,7 @@ export async function processVersion(versionId: string, userId: string): Promise
   const log = logger.child({ versionId });
   const v = await withUser(userId, async (tx) => {
     const [row] = await tx<Claimed[]>`
-      select v.id, v.document_id, v.version_no, v.mime_type, v.storage_key, d.title
+      select v.id, v.document_id, v.version_no, v.attempts, v.mime_type, v.storage_key, d.title
         from document_versions v join documents d on d.id = v.document_id
        where v.id = ${versionId}`;
     return row;
@@ -40,6 +47,16 @@ export async function processVersion(versionId: string, userId: string): Promise
   const started = Date.now();
 
   try {
+    // Embedding is paid for with the user's key. Claiming skips users without one, but the key
+    // may have been removed since: put the version back to wait, without using up an attempt.
+    const apiKey = await getApiKey(userId);
+    if (!apiKey) {
+      await withUser(userId, (tx) => tx`
+        update document_versions set status = 'queued', locked_at = null, attempts = greatest(attempts - 1, 0)
+         where id = ${v.id}`);
+      return;
+    }
+
     if (!v.storageKey) throw new IngestError("The uploaded file is no longer stored. Upload it again.");
     const data = await readFile(filePath(v.storageKey));
     let parsed;
@@ -54,8 +71,7 @@ export async function processVersion(versionId: string, userId: string): Promise
       throw new IngestError("This document is too long to index. Split it into smaller files and upload them separately.");
     }
     const flags = scanForFlags(parsed.blocks);
-    const embeddings = await embedPassages(chunks.map((c) => c.searchText));
-    const hasKey = Boolean(await getApiKey(userId));
+    const embeddings = await embedPassages(apiKey, chunks.map((c) => c.searchText));
 
     const obsoleteFiles = await withUser(userId, async (tx) => {
       const [doc] = await tx<{ currentVersionId: string | null; currentNo: number | null }[]>`
@@ -64,6 +80,8 @@ export async function processVersion(versionId: string, userId: string): Promise
          where d.id = ${v.documentId}
          for update of d`;
       const [still] = await tx`select 1 from document_versions where id = ${v.id}`;
+      // Re-indexing the live version in place (migration 003): its summary still holds.
+      const reindex = doc?.currentVersionId === v.id;
       if (!doc || !still) return [] as string[]; // deleted while processing
 
       if (doc.currentNo !== null && doc.currentNo > v.versionNo) {
@@ -95,20 +113,35 @@ export async function processVersion(versionId: string, userId: string): Promise
            set status = 'ready', error = null, page_count = ${parsed.pageCount}, chunk_count = ${chunks.length},
                warnings = ${tx.json(parsed.warnings)}, ready_at = now()
          where id = ${v.id}`;
-      await tx`
-        update documents
-           set current_version_id = ${v.id}, flags = ${tx.json(flags)}, updated_at = now(),
-               summary = null, topics = '[]'::jsonb, suggested_questions = '[]'::jsonb,
-               summary_status = ${hasKey ? "pending" : "none"}
-         where id = ${v.documentId}`;
+      if (reindex) {
+        await tx`update documents set flags = ${tx.json(flags)}, updated_at = now() where id = ${v.documentId}`;
+      } else {
+        await tx`
+          update documents
+             set current_version_id = ${v.id}, flags = ${tx.json(flags)}, updated_at = now(),
+                 summary = null, topics = '[]'::jsonb, suggested_questions = '[]'::jsonb,
+                 summary_status = 'pending'
+           where id = ${v.documentId}`;
+      }
       return older.map((o) => o.storageKey).filter((k): k is string => Boolean(k));
     });
     await deleteFiles(obsoleteFiles);
     log.info({ chunks: chunks.length, pages: parsed.pageCount, ms: Date.now() - started }, "version indexed");
   } catch (err) {
-    const userMessage =
-      err instanceof IngestError ? err.message : "Processing failed unexpectedly. Try uploading the file again.";
-    if (!(err instanceof IngestError)) log.error({ err }, "version processing failed");
+    // OpenRouter busy or down: wait and try again, up to the attempt limit.
+    if (err instanceof LlmError && TRANSIENT.has(err.code) && v.attempts < MAX_ATTEMPTS) {
+      log.warn({ code: err.code, attempt: v.attempts }, "embedding failed, will retry");
+      await withUser(userId, (tx) => tx`
+        update document_versions
+           set status = 'queued', locked_at = null, error = ${`${err.message} Indexing will try again shortly.`},
+               not_before = now() + make_interval(mins => ${v.attempts})
+         where id = ${v.id}`);
+      return;
+    }
+    const known = err instanceof IngestError || err instanceof LlmError || err instanceof EmbeddingError || err instanceof HttpError;
+    const userMessage = known ? err.message : "Processing failed unexpectedly. Try uploading the file again.";
+    if (!known) log.error({ err }, "version processing failed");
+    else if (err instanceof LlmError || err instanceof EmbeddingError) log.warn({ code: (err as LlmError).code }, "embedding failed");
     await withUser(userId, (tx) => tx`
       update document_versions set status = 'failed', error = ${userMessage} where id = ${v.id}`);
   }

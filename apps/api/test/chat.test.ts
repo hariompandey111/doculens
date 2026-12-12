@@ -92,6 +92,28 @@ describe("asking questions", () => {
     expect((await c.get(`/api/documents/${vendorId}`)).json.document.flags[0]).toContain("page 3");
   });
 
+  it("embeds the question with the user's own key and a provider that does not collect data", async () => {
+    const before = app.fake.embeddingRequests.length;
+    await ask(c, "How many days of paid annual leave do employees receive?");
+    const sent = app.fake.embeddingRequests.slice(before);
+    expect(sent).toEqual([
+      expect.objectContaining({
+        model: "baai/bge-m3",
+        key: "sk-or-v1-test-abcdefghijklmnop",
+        input: ["How many days of paid annual leave do employees receive?"],
+        provider: expect.objectContaining({ data_collection: "deny" }),
+      }),
+    ]);
+  });
+
+  it("explains a failure to embed the question instead of answering without a search", async () => {
+    const before = app.fake.requests.length;
+    app.fake.failEmbeddings(402);
+    const { events } = await ask(c, "How many days of paid annual leave do employees receive?");
+    expect(events.at(-1)).toMatchObject({ type: "error", message: expect.stringContaining("out of credits") });
+    expect(app.fake.requests.length).toBe(before);
+  });
+
   it("can be limited to chosen documents", async () => {
     const { message } = await ask(c, "How many days of paid annual leave do employees receive?", { documentIds: [vendorId] });
     expect(message.citations.every((x) => x.documentId === vendorId)).toBe(true);

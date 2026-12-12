@@ -22,7 +22,6 @@ const Env = z.object({
   /** Origin of the web app; state-changing requests from any other origin are rejected. */
   WEB_ORIGIN: z.string().url().default("http://localhost:3000"),
   STORAGE_DIR: z.string().default("./storage"),
-  MODEL_CACHE_DIR: z.string().default("./.model-cache"),
   /** Reverse proxies in front of the API (the web server is one). Needed for correct client IPs. */
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
   /** Sign-up and sign-in attempts allowed per IP per 15 minutes. */
@@ -71,9 +70,16 @@ export const CHAT_MODELS: ModelOption[] = [
   { id: "google/gemini-3.8-flash", label: "Gemini 3.8 Flash", note: "Cheapest and fastest." },
 ];
 
+/**
+ * Embeddings come from OpenRouter with the user's own key. The model is fixed, not configurable:
+ * vectors from different models cannot be compared, and the column size in the database
+ * (migration 003) must match. Changing it needs a migration that re-indexes every document.
+ */
 export const EMBEDDING = {
-  model: "Xenova/bge-small-en-v1.5",
-  dimensions: 384,
-  /** bge models expect this prefix on queries, but not on passages. */
-  queryPrefix: "Represent this sentence for searching relevant passages: ",
+  model: "baai/bge-m3",
+  dimensions: 1024,
+  /** Passages per request. */
+  batchSize: 64,
+  /** Requests in flight at once while indexing one document. */
+  concurrency: 4,
 } as const;
