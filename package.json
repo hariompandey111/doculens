@@ -1,0 +1,21 @@
+{
+  "name": "doclens",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev -w @doclens/api",
+    "dev:worker": "npm run worker:dev -w @doclens/api",
+    "dev:web": "npm run dev -w web",
+    "build": "npm run build -w @doclens/shared && npm run build -w @doclens/api && npm run build -w web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test -w @doclens/api",
+    "eval": "npm run eval -w @doclens/api"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
