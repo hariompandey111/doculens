@@ -1,0 +1,42 @@
+# Render Blueprint: one step to deploy. In Render: New > Blueprint > pick this repository.
+#
+# Creates a private Postgres (pgvector) and one web service that runs the web app, API and
+# indexing worker together, with a persistent disk for uploaded files. Secrets are generated.
+# Users add their own OpenRouter key inside the app, so nothing else needs to be filled in.
+#
+# Needs a paid web service: persistent disks are not available on the free plan.
+
+databases:
+  - name: doclens-db
+    region: singapore
+    postgresMajorVersion: "17"
+    databaseName: doclens
+    user: doclens
+    # Reachable only from services in this Render account, not from the internet.
+    ipAllowList: []
+
+services:
+  - type: web
+    name: doclens
+    runtime: docker
+    region: singapore
+    # Web, API, worker and the embedding model share this instance: 512 MB is too small.
+    plan: 1c-2g
+    dockerfilePath: ./deploy/render/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    disk:
+      name: doclens-files
+      mountPath: /data
+      sizeGB: 10
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: doclens-db
+          property: connectionString
+      # Password for the restricted database role the app connects as.
+      - key: APP_DB_PASSWORD
+        generateValue: true
+      # Encrypts users' OpenRouter keys. Keep it: changing it makes saved keys unreadable.
+      - key: APP_ENCRYPTION_KEY
+        generateValue: true

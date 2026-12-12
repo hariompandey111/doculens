@@ -132,10 +132,38 @@ to Gemini 4 Neon; summaries and query rewriting use the cheaper Gemini 4 Hydroge
 
 ## Deploying
 
-Any machine with Docker, behind an HTTPS reverse proxy. Set in `.env` **before the first start**:
-`POSTGRES_PASSWORD`, `DOCLENS_OWNER_PASSWORD`, `DOCLENS_APP_PASSWORD`, `APP_ENCRYPTION_KEY`,
-`WEB_ORIGIN` (the public https URL) and `COOKIE_SECURE=true`. The web port is bound to localhost,
-for the proxy to reach. See [.env.example](.env.example).
+### Render (one step)
+
+[render.yaml](render.yaml) is a Render Blueprint. Push the repo to GitHub or GitLab, then in Render
+choose **New > Blueprint** and pick the repository. It creates:
+
+- a **private Postgres** (no internet access, pgvector enabled automatically), and
+- one **web service** running the web app, API and indexing worker together, with a 10 GB disk
+  for uploaded files. Database passwords and the encryption key are generated.
+
+Nothing needs to be filled in: users add their own OpenRouter key in the app. When it is live,
+open the service URL and sign up.
+
+Things to know:
+
+- **Paid plan.** Render disks need a paid web service, and the web app, API and embedding model
+  together need about 2 GB of memory (`1c-2g`).
+- **Why one service:** a Render disk attaches to one service only, and both the API and the worker
+  read uploaded files.
+- **Brief downtime on each deploy:** Render stops the old instance before starting the new one when
+  a disk is attached.
+- **Never change `APP_ENCRYPTION_KEY`** after users have saved keys, or the saved keys become unreadable.
+- **The database role:** on start, the app creates a restricted role `doclens_app` and connects as
+  it, so row-level security applies. If Render's database user is not allowed to create roles,
+  the service stops with a message saying so, rather than running without that protection.
+  I tested this against a simulated Render setup, not on Render itself.
+
+### Any machine with Docker
+
+Run `docker compose up --build` behind an HTTPS reverse proxy. Set these in `.env` **before the
+first start**: `POSTGRES_PASSWORD`, `DOCLENS_OWNER_PASSWORD`, `DOCLENS_APP_PASSWORD`,
+`APP_ENCRYPTION_KEY`, `WEB_ORIGIN` (the public https URL) and `COOKIE_SECURE=true`. The web port is
+bound to localhost, for the proxy to reach. See [.env.example](.env.example).
 
 ## Layout
 
