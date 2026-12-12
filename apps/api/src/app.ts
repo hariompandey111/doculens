@@ -8,6 +8,7 @@ import { sql } from "./db/client.js";
 import { errorHandler, notFound, originCheck } from "./lib/http.js";
 import { logger } from "./lib/logger.js";
 import { authRouter } from "./routes/auth.js";
+import { chatRouter, conversationsRouter } from "./routes/chat.js";
 import { documentsRouter } from "./routes/documents.js";
 import { settingsRouter } from "./routes/settings.js";
 
@@ -46,6 +47,8 @@ export function createApp(): Express {
   app.use("/api/auth", authRouter);
   app.use("/api/settings", requireUser, settingsRouter);
   app.use("/api/documents", requireUser, documentsRouter);
+  app.use("/api/chat", requireUser, chatRouter);
+  app.use("/api/conversations", requireUser, conversationsRouter);
 
   app.use("/api", (_req, _res, next) => next(notFound()));
   app.use(errorHandler);

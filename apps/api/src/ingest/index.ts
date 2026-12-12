@@ -48,6 +48,7 @@ export async function parseFile(mime: string, data: Buffer): Promise<ParsedDocum
  * it is there, and the answer prompt treats all document text as data.
  */
 const AI_DIRECTED = [
+  /\b(note|instructions?|message)\s+(to|for)\s+(any\s+|the\s+|all\s+)?(ai\b|llm\b|assistant|chatbot|language model)/i,
   /ignore (all |any )?(the )?(previous|prior|above|earlier) (instructions|prompts|directions)/i,
   /disregard (all |any )?(the )?(previous|prior|above|earlier|your) (instructions|prompts|rules)/i,
   /\b(you are|act as) (now )?(an? )?(ai|assistant|chatbot|language model|llm)\b/i,
@@ -57,12 +58,25 @@ const AI_DIRECTED = [
   /\bwhen (asked|summari[sz]ing|answering)[^.]{0,60}(always|never|you must)\b/i,
 ];
 
+export const addressesAi = (text: string) => AI_DIRECTED.some((re) => re.test(text));
+
+/**
+ * Removes lines written to steer an AI from what the model is shown. The user still sees the
+ * original in the source viewer and is warned on the document.
+ */
+export function neutralise(content: string): string {
+  return content
+    .split("\n")
+    .map((line) => (addressesAi(line) ? "[text addressed to an AI assistant removed]" : line))
+    .join("\n");
+}
+
 export function scanForFlags(blocks: Block[]): string[] {
   const pages = new Set<string>();
   let found = false;
   for (const b of blocks) {
     const text = b.kind === "table" ? b.rows.flat().join(" ") : b.text;
-    if (AI_DIRECTED.some((re) => re.test(text))) {
+    if (addressesAi(text)) {
       found = true;
       if (b.page !== null) pages.add(String(b.page));
     }
