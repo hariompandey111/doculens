@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
+    "lucide-react": "^1.90.0",
     "next": "16.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -18,6 +19,7 @@
     "swr": "^2.5.1"
   },
   "devDependencies": {
+    "@doclens/shared": "*",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",
@@ -25,7 +27,6 @@
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
     "tailwindcss": "4.3.3",
-    "typescript": "~5.9.3",
-    "@doclens/shared": "*"
+    "typescript": "~5.9.3"
   }
 }

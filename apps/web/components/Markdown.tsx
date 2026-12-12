@@ -8,10 +8,10 @@ import remarkGfm from "remark-gfm";
  * images are dropped and links are shown as plain text. The only thing that becomes clickable
  * is a citation marker we create ourselves.
  */
-export function Markdown({ text, onCite }: { text: string; onCite?: (n: number) => void }) {
+export function Markdown({ text, onCite, className = "" }: { text: string; onCite?: (n: number) => void; className?: string }) {
   const source = onCite ? text.replace(/\[(\d{1,2})\]/g, "[$1](#cite-$1)") : text;
   return (
-    <div className="prose-answer text-sm leading-6">
+    <div className={`prose-answer ${className}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         skipHtml
@@ -25,7 +25,7 @@ export function Markdown({ text, onCite }: { text: string; onCite?: (n: number) 
                 type="button"
                 onClick={() => onCite!(Number(cite[1]))}
                 aria-label={`Show source ${cite[1]}`}
-                className="mx-0.5 inline-flex h-5 min-w-5 items-center justify-center rounded bg-indigo-100 px-1 align-text-top text-xs font-semibold text-indigo-800 hover:bg-indigo-200"
+                className="relative -top-px mx-0.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-[5px] bg-iris-100 px-1 align-middle text-[11px] font-semibold text-iris-700 ring-1 ring-iris-200 transition hover:bg-iris-600 hover:text-white hover:ring-iris-600"
               >
                 {cite[1]}
               </button>

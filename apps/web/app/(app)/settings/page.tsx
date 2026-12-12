@@ -1,5 +1,6 @@
 "use client";
 
+import { Check, KeyRound, ShieldAlert, ShieldCheck, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
@@ -7,6 +8,18 @@ import type { ModelOption, UserDTO } from "@doclens/shared";
 import { useShell } from "@/components/AppShell";
 import { Button, ErrorNote, inputClass } from "@/components/ui";
 import { api, fetcher } from "@/lib/api";
+
+function Section({ icon, title, tone = "default", children }: { icon: React.ReactNode; title: string; tone?: "default" | "danger"; children: React.ReactNode }) {
+  return (
+    <section className={`rounded-2xl bg-white p-5 shadow-soft ring-1 sm:p-6 ${tone === "danger" ? "ring-red-200/80" : "ring-ink-200/70"}`}>
+      <div className="mb-4 flex items-center gap-3">
+        <span className={`grid size-9 place-items-center rounded-xl ${tone === "danger" ? "bg-red-50 text-red-600" : "bg-iris-50 text-iris-600"}`}>{icon}</span>
+        <h2 className={`text-[15px] font-semibold ${tone === "danger" ? "text-red-800" : "text-ink-950"}`}>{title}</h2>
+      </div>
+      <div className="space-y-4">{children}</div>
+    </section>
+  );
+}
 
 export default function SettingsPage() {
   const { user } = useShell();
@@ -46,26 +59,31 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="h-full overflow-auto">
-      <div className="mx-auto max-w-xl space-y-6 p-4">
-        <section className="space-y-3 rounded-lg border border-stone-200 bg-white p-4">
-          <h2 className="font-semibold">OpenRouter API key</h2>
-          <p className="text-sm text-stone-600">
+    <div className="paper-grain h-full overflow-y-auto">
+      <div className="mx-auto max-w-2xl space-y-5 px-4 py-8 sm:px-8 sm:py-10">
+        <header className="mb-2">
+          <h1 className="font-display text-4xl tracking-tight text-ink-950">Settings</h1>
+          <p className="mt-1 text-[15px] text-ink-500">Your key, your model, your data.</p>
+        </header>
+
+        <Section icon={<KeyRound className="size-4" />} title="OpenRouter API key">
+          <p className="text-sm leading-relaxed text-ink-500">
             DocLens uses your own key to write answers and summaries. It is checked, stored encrypted and never shown again. Create one at{" "}
-            <a className="text-indigo-700 underline" href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">
+            <a className="font-medium text-iris-700 hover:underline" href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">
               openrouter.ai/keys
             </a>
             .
           </p>
-          <p className="text-sm">
+          <div className={`flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm ring-1 ${user.hasApiKey ? "bg-emerald-50 text-emerald-900 ring-emerald-200/80" : "bg-amber-50 text-amber-900 ring-amber-200/80"}`}>
+            {user.hasApiKey ? <ShieldCheck className="size-4 shrink-0" aria-hidden /> : <ShieldAlert className="size-4 shrink-0" aria-hidden />}
             {user.hasApiKey ? (
-              <>
-                A key ending in <code className="rounded bg-stone-100 px-1">{user.apiKeyLast4}</code> is saved.
-              </>
+              <span>
+                A key ending in <code className="rounded bg-white/70 px-1.5 py-0.5 font-mono text-xs">{user.apiKeyLast4}</code> is saved.
+              </span>
             ) : (
-              <span className="text-amber-800">No key saved yet.</span>
+              <span>No key saved yet. You can upload documents, but not ask questions.</span>
             )}
-          </p>
+          </div>
           <form
             className="flex gap-2"
             onSubmit={(e) => {
@@ -77,55 +95,70 @@ export default function SettingsPage() {
               type="password"
               value={key}
               onChange={(e) => setKey(e.target.value)}
-              placeholder="sk-or-v1-…"
+              placeholder={user.hasApiKey ? "Replace with a new key…" : "sk-or-v1-…"}
               autoComplete="off"
               aria-label="OpenRouter API key"
-              className={inputClass}
+              className={`${inputClass} font-mono`}
             />
-            <Button type="submit" variant="primary" disabled={busy || !key}>
+            <Button type="submit" variant="primary" loading={busy && !!key} disabled={!key}>
               Save
             </Button>
           </form>
           {user.hasApiKey && (
-            <Button variant="danger" disabled={busy} onClick={() => change("/api/settings/api-key", "DELETE", undefined, "Key removed.")}>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => change("/api/settings/api-key", "DELETE", undefined, "Key removed.")}
+              className="text-[13px] font-medium text-red-700 hover:underline"
+            >
               Remove key
-            </Button>
+            </button>
           )}
           <ErrorNote>{error}</ErrorNote>
           {notice && (
-            <p className="text-sm text-emerald-700">
-              {notice}{" "}
-              <Link href="/documents" className="underline">
-                Go to documents
+            <p className="flex animate-fade items-center gap-2 text-sm text-emerald-700">
+              <Check className="size-4" aria-hidden />
+              {notice}
+              <Link href="/documents" className="font-medium underline-offset-4 hover:underline">
+                Go to documents →
               </Link>
             </p>
           )}
-        </section>
+        </Section>
 
-        <section className="space-y-3 rounded-lg border border-stone-200 bg-white p-4">
-          <h2 className="font-semibold">Answer model</h2>
-          <select
-            value={user.chatModel}
-            disabled={busy}
-            onChange={(e) => change("/api/settings/model", "PUT", { model: e.target.value }, "Model saved.")}
-            aria-label="Answer model"
-            className={inputClass}
-          >
-            {models.data?.models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label} — {m.note}
-              </option>
-            ))}
-          </select>
-          <p className="text-xs text-stone-500">
-            Your documents stay on this server. To answer a question, the few passages that match it are sent to OpenRouter, only to providers
-            that do not keep prompts for training. Summaries send the document&apos;s text the same way.
+        <Section icon={<Sparkles className="size-4" />} title="Answer model">
+          <div className="grid gap-2">
+            {models.data?.models.map((m) => {
+              const active = user.chatModel === m.id;
+              return (
+                <label
+                  key={m.id}
+                  className={`flex cursor-pointer items-start gap-3 rounded-xl px-4 py-3 ring-1 transition ${active ? "bg-iris-50/70 ring-2 ring-iris-500" : "ring-ink-200 hover:ring-ink-300"}`}
+                >
+                  <input
+                    type="radio"
+                    name="model"
+                    className="mt-1 accent-iris-600"
+                    checked={active}
+                    disabled={busy}
+                    onChange={() => change("/api/settings/model", "PUT", { model: m.id }, "Model saved.")}
+                  />
+                  <span>
+                    <span className="block text-sm font-medium text-ink-950">{m.label}</span>
+                    <span className="block text-xs text-ink-500">{m.note}</span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+          <p className="text-xs leading-relaxed text-ink-500">
+            Your documents stay on this server. To answer a question, the few passages that match it are sent to OpenRouter, only to providers that do
+            not keep prompts for training. Summaries send the document&apos;s text the same way.
           </p>
-        </section>
+        </Section>
 
-        <section className="space-y-3 rounded-lg border border-red-200 bg-white p-4">
-          <h2 className="font-semibold text-red-800">Delete account</h2>
-          <p className="text-sm text-stone-600">Removes your documents, everything derived from them, your chats and your key. There is no undo.</p>
+        <Section icon={<ShieldAlert className="size-4" />} title="Delete account" tone="danger">
+          <p className="text-sm text-ink-500">Removes your documents, everything derived from them, your chats and your key. There is no undo.</p>
           <form className="flex gap-2" onSubmit={deleteAccount}>
             <input
               type="password"
@@ -141,7 +174,7 @@ export default function SettingsPage() {
             </Button>
           </form>
           <ErrorNote>{deleteError}</ErrorNote>
-        </section>
+        </Section>
       </div>
     </div>
   );
