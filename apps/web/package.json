@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
     "next": "16.5.1",
@@ -24,6 +25,7 @@
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
     "tailwindcss": "4.3.3",
-    "typescript": "~5.9.3"
+    "typescript": "~5.9.3",
+    "@doclens/shared": "*"
   }
 }

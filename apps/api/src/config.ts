@@ -28,6 +28,8 @@ const Env = z.object({
   UPLOAD_RATE_LIMIT: z.coerce.number().int().positive().default(60),
   MAX_UPLOAD_MB: z.coerce.number().default(30),
   MAX_DOCUMENTS_PER_USER: z.coerce.number().default(200),
+  /** About 1,500 pages of text. Keeps one huge file from occupying the indexing queue for hours. */
+  MAX_CHUNKS_PER_DOCUMENT: z.coerce.number().int().positive().default(4000),
   OPENROUTER_BASE_URL: z.string().url().default("https://openrouter.ai/api/v1"),
   DEFAULT_CHAT_MODEL: z.string().default("google/gemini-4-neon"),
   UTILITY_MODEL: z.string().default("google/gemini-4-hydrogen"),

@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { config } from "../config.js";
 import { toVector, withUser } from "../db/client.js";
 import { logger } from "../lib/logger.js";
 import { deleteFiles, filePath } from "../services/storage.js";
@@ -49,6 +50,9 @@ export async function processVersion(versionId: string, userId: string): Promise
     }
     const chunks = chunkBlocks(parsed.blocks, v.title);
     if (!chunks.length) throw new IngestError("No text could be found in this file.");
+    if (chunks.length > config.MAX_CHUNKS_PER_DOCUMENT) {
+      throw new IngestError("This document is too long to index. Split it into smaller files and upload them separately.");
+    }
     const flags = scanForFlags(parsed.blocks);
     const embeddings = await embedPassages(chunks.map((c) => c.searchText));
     const hasKey = Boolean(await getApiKey(userId));

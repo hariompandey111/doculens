@@ -18,6 +18,20 @@ const authLimiter = rateLimit({
   message: { error: "Too many attempts. Try again in a few minutes.", code: "rate_limited" },
 });
 
+/**
+ * A second limit per account. Behind a proxy the client address can be forged or shared, so
+ * guessing one account's password is capped whatever address the attempts claim to be from.
+ */
+const perEmailLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: config.AUTH_RATE_LIMIT,
+  keyGenerator: (req) => `login:${String(req.body?.email ?? "").trim().toLowerCase().slice(0, 254)}`,
+  skipSuccessfulRequests: true,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "Too many attempts for this account. Try again in a few minutes.", code: "rate_limited" },
+});
+
 const Credentials = z.object({
   email: z.string().trim().toLowerCase().email("Enter a valid email address.").max(254),
   password: z.string().min(10, "Use at least 10 characters.").max(200),
@@ -30,7 +44,7 @@ authRouter.post("/signup", authLimiter, async (req, res) => {
   res.status(201).json({ user: toUserDTO(user) });
 });
 
-authRouter.post("/login", authLimiter, async (req, res) => {
+authRouter.post("/login", authLimiter, perEmailLimiter, async (req, res) => {
   const { email, password } = z.object({ email: z.string().trim().toLowerCase(), password: z.string().max(200) }).parse(req.body);
   const user = await authenticate(email, password);
   if (!user) throw new HttpError(401, "Email or password is incorrect.", "bad_credentials");

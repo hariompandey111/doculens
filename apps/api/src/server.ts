@@ -6,7 +6,12 @@ import { assertEncryptionReady } from "./lib/secret-box.js";
 
 assertEncryptionReady();
 
-const server = createApp().listen(config.PORT, () => {
+// Express 5 passes listen errors (such as the port being taken) to this callback.
+const server = createApp().listen(config.PORT, (err?: Error) => {
+  if (err) {
+    logger.fatal({ err }, "api could not start");
+    process.exit(1);
+  }
   logger.info({ port: config.PORT }, "api listening");
 });
 

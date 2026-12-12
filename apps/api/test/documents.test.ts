@@ -168,3 +168,12 @@ describe("upload checks", () => {
     expect(document.pendingVersion.error).toContain("scan");
   });
 });
+
+it("refuses to index a document that is far too long, with a reason", async () => {
+  const { c } = await newUser();
+  const huge = Buffer.from("A line of text about warranty terms and conditions.\n\n".repeat(120_000));
+  const res = await c.post("/api/documents", await form("huge.txt", huge));
+  await drain();
+  const { document } = (await c.get(`/api/documents/${res.json.document.id}`)).json;
+  expect(document.pendingVersion.error).toContain("too long");
+});
