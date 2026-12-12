@@ -8,6 +8,7 @@ import { sql } from "./db/client.js";
 import { errorHandler, notFound, originCheck } from "./lib/http.js";
 import { logger } from "./lib/logger.js";
 import { authRouter } from "./routes/auth.js";
+import { documentsRouter } from "./routes/documents.js";
 import { settingsRouter } from "./routes/settings.js";
 
 export function createApp(): Express {
@@ -30,6 +31,12 @@ export function createApp(): Express {
   app.use(cookieParser());
   app.use(originCheck(config.WEB_ORIGIN));
   app.use(express.json({ limit: "64kb" }));
+  // Everything the API returns is private: nothing may be cached by browsers or proxies, so
+  // that a deleted document does not live on in a cache.
+  app.use("/api", (_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store");
+    next();
+  });
 
   app.get("/api/health", async (_req, res) => {
     await sql`select 1`;
@@ -38,6 +45,7 @@ export function createApp(): Express {
 
   app.use("/api/auth", authRouter);
   app.use("/api/settings", requireUser, settingsRouter);
+  app.use("/api/documents", requireUser, documentsRouter);
 
   app.use("/api", (_req, _res, next) => next(notFound()));
   app.use(errorHandler);

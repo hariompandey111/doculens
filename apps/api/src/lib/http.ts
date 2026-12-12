@@ -50,7 +50,15 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     res.status(400).json({ error: `${where}${first?.message ?? "Invalid request"}`, code: "invalid_input" });
     return;
   }
-  // Multer and body-parser errors carry their own status codes.
+  if (err?.name === "MulterError") {
+    const tooBig = err.code === "LIMIT_FILE_SIZE";
+    res.status(tooBig ? 413 : 400).json({
+      error: tooBig ? "That file is too large." : "Upload one file at a time.",
+      code: tooBig ? "too_large" : "bad_upload",
+    });
+    return;
+  }
+  // Body-parser errors carry their own status codes.
   const status = typeof err?.status === "number" ? err.status : typeof err?.statusCode === "number" ? err.statusCode : 500;
   if (status >= 500) logger.error({ err, path: req.path }, "unhandled error");
   const message = status >= 500 ? "Something went wrong on our side." : (err.message ?? "Bad request");
