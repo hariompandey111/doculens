@@ -18,6 +18,14 @@ const Env = z.object({
   WEB_ORIGIN: z.string().url().default("http://localhost:3000"),
   STORAGE_DIR: z.string().default("./storage"),
   MODEL_CACHE_DIR: z.string().default("./.model-cache"),
+  /** Reverse proxies in front of the API (the web server is one). Needed for correct client IPs. */
+  TRUST_PROXY: z.coerce.number().int().min(0).default(0),
+  /** Sign-up and sign-in attempts allowed per IP per 15 minutes. */
+  AUTH_RATE_LIMIT: z.coerce.number().int().positive().default(20),
+  /** Questions allowed per user per minute. */
+  CHAT_RATE_LIMIT: z.coerce.number().int().positive().default(20),
+  /** Uploads allowed per user per 15 minutes. */
+  UPLOAD_RATE_LIMIT: z.coerce.number().int().positive().default(60),
   MAX_UPLOAD_MB: z.coerce.number().default(30),
   MAX_DOCUMENTS_PER_USER: z.coerce.number().default(200),
   OPENROUTER_BASE_URL: z.string().url().default("https://openrouter.ai/api/v1"),
@@ -30,7 +38,8 @@ const Env = z.object({
   LOG_LEVEL: z.string().default("info"),
 });
 
-const parsed = Env.safeParse(process.env);
+// A variable set to "" (an empty line in .env, or an unset compose variable) means "not set".
+const parsed = Env.safeParse(Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== "")));
 if (!parsed.success) {
   console.error("Invalid environment:", z.treeifyError(parsed.error));
   process.exit(1);
