@@ -19,6 +19,7 @@ export interface FakeRequest {
   messages: { role: string; content: string }[];
   provider?: { data_collection?: string };
   stream?: boolean;
+  max_tokens?: number;
   response_format?: { json_schema?: { name?: string } };
 }
 

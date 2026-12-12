@@ -77,6 +77,7 @@ describe("upload and indexing", () => {
     expect(document.summary).toContain("acme-handbook");
     expect(document.suggestedQuestions.length).toBeGreaterThan(0);
     expect(app.fake.requests.at(-1)!.provider?.data_collection).toBe("deny");
+    expect(app.fake.requests.at(-1)!.max_tokens).toBeGreaterThanOrEqual(4000);
   });
 
   it("keeps answering from the old version until the new one is ready, then removes the old one", async () => {

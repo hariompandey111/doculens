@@ -109,6 +109,9 @@ describe("asking questions", () => {
     const second = await ask(c, "and what carries over?", { conversationId: first.conversationId });
     expect(second.events.some((e) => e.type === "status" && e.stage === "rewriting")).toBe(true);
     expect(app.fake.requests[before]!.model).toBe("google/gemini-4-hydrogen");
+    // Reasoning models spend this budget on thinking first: too small and the reply is empty.
+    expect(app.fake.requests[before]!.max_tokens).toBeGreaterThanOrEqual(2000);
+    expect(app.fake.requests[before + 1]!.max_tokens).toBeGreaterThanOrEqual(4000);
     expect((await c.get(`/api/conversations/${first.conversationId}`)).json.messages.length).toBe(4);
   });
 });

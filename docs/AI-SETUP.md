@@ -47,3 +47,4 @@ the same model check what it intended, not what it missed.
 | API logged "listening" and exited successfully when its port was taken | A restart that seemed to work while an old process kept serving |
 | Text from a deleted document reappeared from the browser cache | The browser end-to-end run |
 | Table continued on page 2 lost its column names | Reading the chunks produced from a sample PDF |
+| Gave the query-rewrite call 200 tokens; the model spent all of them thinking and returned nothing, silently | The first real-model run. The fake model used in tests could not show it |

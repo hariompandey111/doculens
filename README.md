@@ -33,6 +33,11 @@ npm test                     # no API key needed: uses a fake model provider
 OPENROUTER_API_KEY=sk-or-... npm run eval
 ```
 
+**Last real-model run:** the 14 eval questions passed (0 wrong, 0 missed) with Gemini 3.8 Flash on
+the sample documents. Those are small, clean files written for this project, so this says the
+pipeline works, not how it does on messy real documents. The default model, Gemini 4 Neon, has not
+been run.
+
 ## What users asked for, and what the app does
 
 | Users said | What happens |

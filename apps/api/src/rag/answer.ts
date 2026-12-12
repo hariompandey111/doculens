@@ -181,11 +181,12 @@ async function rewrite(input: AskInput, history: HistoryTurn[]): Promise<string>
       apiKey: input.apiKey,
       model: config.UTILITY_MODEL,
       messages: buildRewriteMessages(input.question, history),
-      maxTokens: 200,
+      maxTokens: 2000,
       temperature: 0,
       signal: input.signal,
     });
     const line = out.trim().split("\n")[0]?.slice(0, 500);
+    if (!line) logger.warn({ model: config.UTILITY_MODEL }, "query rewrite came back empty; searching with the question as asked");
     return line || input.question;
   } catch (err) {
     if (input.signal.aborted) throw err;

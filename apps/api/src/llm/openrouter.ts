@@ -43,7 +43,9 @@ function body(req: ChatRequest, stream: boolean) {
     model: req.model,
     messages: req.messages,
     stream,
-    max_tokens: req.maxTokens ?? 2048,
+    // A ceiling, not a target. Reasoning models count their thinking against it, so a tight
+    // limit gives an empty or cut-off reply.
+    max_tokens: req.maxTokens ?? 4096,
     temperature: req.temperature ?? 0.1,
     provider: req.jsonSchema ? { ...PROVIDER_PREFS, require_parameters: true } : PROVIDER_PREFS,
     ...(req.jsonSchema

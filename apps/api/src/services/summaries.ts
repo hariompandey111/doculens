@@ -63,7 +63,7 @@ export async function summarizeDocument(documentId: string, userId: string): Pro
     const raw = await complete({
       apiKey,
       model: config.UTILITY_MODEL,
-      maxTokens: 1200,
+      maxTokens: 4000,
       messages: [
         { role: "system", content: SYSTEM },
         { role: "user", content: `Title: ${input.title}\n\n<document>\n${text.replaceAll("</document>", "</ document>")}\n</document>` },
