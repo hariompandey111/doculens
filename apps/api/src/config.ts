@@ -14,6 +14,11 @@ const Env = z.object({
    * without a .env file.
    */
   APP_ENCRYPTION_KEY: z.string().min(40).optional(),
+  /**
+   * Lets a production-mode server generate that key into STORAGE_DIR. For the single-machine
+   * `docker compose up` setup only; a hosted deployment should set APP_ENCRYPTION_KEY.
+   */
+  ALLOW_GENERATED_KEY: z.enum(["true", "false"]).default("false"),
   /** Origin of the web app; state-changing requests from any other origin are rejected. */
   WEB_ORIGIN: z.string().url().default("http://localhost:3000"),
   STORAGE_DIR: z.string().default("./storage"),

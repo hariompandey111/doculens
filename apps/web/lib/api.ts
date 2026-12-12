@@ -5,14 +5,16 @@ export class ApiError extends Error {
     message: string,
     public status: number,
     public code?: string,
+    /** Extra fields from the error body, e.g. which document an upload looks like. */
+    public details: Record<string, string> = {},
   ) {
     super(message);
   }
 }
 
 async function toError(res: Response): Promise<ApiError> {
-  const body = (await res.json().catch(() => null)) as { error?: string; code?: string } | null;
-  return new ApiError(body?.error ?? "The server could not be reached. Try again.", res.status, body?.code);
+  const body = (await res.json().catch(() => null)) as ({ error?: string; code?: string } & Record<string, string>) | null;
+  return new ApiError(body?.error ?? "The server could not be reached. Try again.", res.status, body?.code, body ?? {});
 }
 
 export async function api<T = void>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {

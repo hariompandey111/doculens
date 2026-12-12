@@ -7,6 +7,8 @@ export class HttpError extends Error {
     public status: number,
     message: string,
     public code?: string,
+    /** Extra fields the client needs to act on the error. */
+    public details?: Record<string, string>,
   ) {
     super(message);
   }
@@ -41,7 +43,7 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     return;
   }
   if (err instanceof HttpError) {
-    res.status(err.status).json({ error: err.message, code: err.code });
+    res.status(err.status).json({ error: err.message, code: err.code, ...err.details });
     return;
   }
   if (err instanceof ZodError) {

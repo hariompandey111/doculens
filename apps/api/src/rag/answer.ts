@@ -8,7 +8,7 @@ import { loadMessages } from "../services/conversations.js";
 import { buildAnswerMessages, buildRewriteMessages, NOT_FOUND, type HistoryTurn } from "./prompt.js";
 import { retrieve, type RetrievedChunk } from "./retrieve.js";
 import { neutralise } from "../ingest/index.js";
-import { describeWithheld, SentenceBuffer, verifySentence, type Source } from "./verify.js";
+import { describeWithheld, isPlainAbsence, SentenceBuffer, verifySentence, type Source } from "./verify.js";
 
 /**
  * One question, one answer:
@@ -93,9 +93,12 @@ export async function answerQuestion(input: AskInput): Promise<void> {
     let content = "";
     let claims = 0;
 
+    let inTable = false;
     const release = (segment: string) => {
       const trailing = /\s*$/.exec(segment)![0];
-      const verdict = verifySentence(segment.trimEnd(), sources, question);
+      const isRow = segment.trimStart().startsWith("|");
+      const verdict = verifySentence(segment.trimEnd(), sources, question, { tableHeader: isRow && !inTable });
+      inTable = isRow;
       if (!verdict.keep) {
         withheld.push(verdict.reason);
         // Keep the line structure when a whole line is dropped.
@@ -134,8 +137,8 @@ export async function answerQuestion(input: AskInput): Promise<void> {
 
     if (refused || raw.trimStart().startsWith(NOT_FOUND)) {
       const reason = raw.trimStart().slice(NOT_FOUND.length).replace(/^[\s:.-]+/, "").replace(/\[\d+\]/g, "").trim();
-      // The model's one-line reason is shown only if it carries no figures of its own.
-      return await finish(reason && !/\d/.test(reason) && reason.length < 300 ? `${NOT_FOUND_TEXT} ${reason}` : NOT_FOUND_TEXT, "not_found");
+      // The model's one-line reason is shown only if it says what is missing and nothing more.
+      return await finish(reason.length < 300 && isPlainAbsence(reason) ? `${NOT_FOUND_TEXT} ${reason}` : NOT_FOUND_TEXT, "not_found");
     }
     if (refused === null) buffer.push(raw).forEach(release);
     buffer.flush().forEach(release);

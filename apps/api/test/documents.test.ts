@@ -177,3 +177,31 @@ it("refuses to index a document that is far too long, with a reason", async () =
   const { document } = (await c.get(`/api/documents/${res.json.document.id}`)).json;
   expect(document.pendingVersion.error).toContain("too long");
 });
+
+describe("uploading a newer copy as if it were a new document", () => {
+  it("asks before keeping two versions, and refuses an identical file", async () => {
+    const { c } = await newUser();
+    const first = await c.post("/api/documents", await form("acme-handbook-v1.pdf"));
+    await drain();
+
+    const again = await c.post("/api/documents", await form("acme-handbook-v1.pdf"));
+    expect(again.status).toBe(409);
+    expect(again.json.code).toBe("duplicate");
+
+    const newer = await c.post("/api/documents", await form("acme-handbook-v2.pdf"));
+    expect(newer.status).toBe(409);
+    expect(newer.json).toMatchObject({ code: "possible_new_version", documentId: first.json.document.id });
+    expect((await c.get("/api/documents")).json.documents.length).toBe(1);
+
+    const both = await c.post("/api/documents?keepBoth=true", await form("acme-handbook-v2.pdf"));
+    expect(both.status).toBe(201);
+  });
+
+  it("recognises version markers in names, without confusing unrelated files", async () => {
+    const { nameKey } = await import("../src/services/names.js");
+    expect(nameKey("Handbook v2 (final).pdf")).toBe(nameKey("handbook_v3.pdf"));
+    expect(nameKey("price-list 2025-04-01.pdf")).toBe(nameKey("Price List 2026.docx"));
+    expect(nameKey("vendor-contract.pdf")).not.toBe(nameKey("vendor-invoice.pdf"));
+    expect(nameKey("Q3 report.pdf")).not.toBe(nameKey("Q4 report.pdf"));
+  });
+});

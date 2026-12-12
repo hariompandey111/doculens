@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import useSWR, { useSWRConfig, type ScopedMutator } from "swr";
 import type { DocumentDetailDTO, DocumentDTO, DocumentVersionDTO } from "@doclens/shared";
-import { api, fetcher } from "@/lib/api";
+import { api, ApiError, fetcher } from "@/lib/api";
 import { Badge, Button, ConfirmButton, ErrorNote } from "@/components/ui";
 
 const ACCEPT = ".pdf,.docx,.txt,.md,.markdown";
@@ -32,6 +32,13 @@ const forgetDerived = (mutate: ScopedMutator) =>
     revalidate: true,
   });
 
+/** An upload that looks like a newer version of a document the user already has. */
+interface Clash {
+  file: File;
+  documentId: string;
+  title: string;
+}
+
 export default function DocumentsPage() {
   const { mutate } = useSWRConfig();
   const { data, error } = useSWR<{ documents: DocumentDTO[] }>("/api/documents", fetcher, {
@@ -39,6 +46,7 @@ export default function DocumentsPage() {
     refreshInterval: (latest) => (latest?.documents.some(busy) ? 1500 : 0),
   });
   const [failures, setFailures] = useState<string[]>([]);
+  const [clashes, setClashes] = useState<Clash[]>([]);
   const [uploading, setUploading] = useState(0);
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -50,11 +58,27 @@ export default function DocumentsPage() {
       try {
         await send("/api/documents", file);
       } catch (err) {
-        setFailures((f) => [...f, `${file.name}: ${(err as Error).message}`]);
+        if (err instanceof ApiError && err.code === "possible_new_version") {
+          setClashes((c) => [...c, { file, documentId: err.details.documentId!, title: err.details.title! }]);
+        } else {
+          setFailures((f) => [...f, `${file.name}: ${(err as Error).message}`]);
+        }
       }
       setUploading((n) => n - 1);
       await mutate("/api/documents");
     }
+  }
+
+  async function resolve(clash: Clash, path: string | null) {
+    setClashes((c) => c.filter((x) => x !== clash));
+    if (!path) return;
+    try {
+      await send(path, clash.file);
+    } catch (err) {
+      setFailures((f) => [...f, `${clash.file.name}: ${(err as Error).message}`]);
+    }
+    await forgetDerived(mutate);
+    await mutate("/api/documents");
   }
 
   return (
@@ -90,6 +114,21 @@ export default function DocumentsPage() {
             }}
           />
         </div>
+        {clashes.map((clash) => (
+          <div key={clash.file.name} role="alertdialog" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">
+            <p>
+              <strong>{clash.file.name}</strong> looks like a newer version of <strong>{clash.title}</strong>. If you keep both, answers can
+              come from either one.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="primary" onClick={() => resolve(clash, `/api/documents/${clash.documentId}/versions`)}>
+                Replace it with this version
+              </Button>
+              <Button onClick={() => resolve(clash, "/api/documents?keepBoth=true")}>Keep both</Button>
+              <Button onClick={() => resolve(clash, null)}>Don&apos;t upload</Button>
+            </div>
+          </div>
+        ))}
         {failures.map((f) => (
           <ErrorNote key={f}>{f}</ErrorNote>
         ))}

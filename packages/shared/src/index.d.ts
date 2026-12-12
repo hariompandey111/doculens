@@ -58,7 +58,7 @@ export interface CitationDTO {
 export type AnswerVerdict = "verified" | "partial" | "unverified" | "not_found" | "error" | "redacted";
 
 export interface VerificationIssue {
-  kind: "uncited_sentence" | "unknown_source" | "number_not_in_source" | "weak_support";
+  kind: "uncited_sentence" | "unknown_source" | "number_not_in_source" | "weak_support" | "contradicts_source";
   detail: string;
 }
 

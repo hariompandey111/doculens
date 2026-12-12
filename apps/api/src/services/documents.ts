@@ -4,6 +4,7 @@ import { config } from "../config.js";
 import { withUser, type Tx } from "../db/client.js";
 import { badRequest, HttpError, notFound } from "../lib/http.js";
 import { detectType } from "../ingest/index.js";
+import { nameKey } from "./names.js";
 import { deleteFiles, saveFile, storageKeyFor } from "./storage.js";
 
 interface VersionRow {
@@ -123,8 +124,33 @@ function validate(file: UploadedFile) {
   return { filename, mime, sha256 };
 }
 
+/**
+ * Stops the two ways an old copy ends up answering questions next to a new one: the same file
+ * twice, or a newer version uploaded as a separate document.
+ */
+async function checkForEarlierCopy(tx: Tx, filename: string, sha256: string, keepBoth: boolean) {
+  const existing = await tx<{ documentId: string; title: string; filename: string; sha256: string }[]>`
+    select d.id as document_id, d.title, v.filename, v.sha256
+      from documents d join document_versions v on v.document_id = d.id
+     where v.status <> 'superseded'
+     order by d.updated_at desc`;
+  const same = existing.find((e) => e.sha256 === sha256);
+  if (same) {
+    throw new HttpError(409, `This exact file is already uploaded as "${same.title}".`, "duplicate", { documentId: same.documentId });
+  }
+  if (keepBoth) return;
+  const key = nameKey(filename);
+  const similar = existing.find((e) => nameKey(e.filename) === key);
+  if (similar) {
+    throw new HttpError(409, `This looks like a newer version of "${similar.title}".`, "possible_new_version", {
+      documentId: similar.documentId,
+      title: similar.title,
+    });
+  }
+}
+
 /** Creates a document and queues version 1 for processing. */
-export async function createDocument(userId: string, file: UploadedFile): Promise<DocumentDTO> {
+export async function createDocument(userId: string, file: UploadedFile, options: { keepBoth?: boolean } = {}): Promise<DocumentDTO> {
   const { filename, mime, sha256 } = validate(file);
   const versionId = randomUUID();
   const key = storageKeyFor(userId, versionId);
@@ -135,6 +161,7 @@ export async function createDocument(userId: string, file: UploadedFile): Promis
       if ((counted?.count ?? 0) >= config.MAX_DOCUMENTS_PER_USER) {
         throw new HttpError(400, `You can keep up to ${config.MAX_DOCUMENTS_PER_USER} documents. Delete some to upload more.`, "too_many_documents");
       }
+      await checkForEarlierCopy(tx, filename, sha256, options.keepBoth ?? false);
       const [doc] = await tx<{ id: string }[]>`
         insert into documents (user_id, title) values (${userId}, ${titleFromFilename(filename)}) returning id`;
       await tx`

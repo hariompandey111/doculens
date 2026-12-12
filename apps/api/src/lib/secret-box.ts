@@ -11,7 +11,7 @@ function loadKey(): Buffer {
   if (cachedKey) return cachedKey;
   let encoded = config.APP_ENCRYPTION_KEY;
   if (!encoded) {
-    if (config.isProd) throw new Error("APP_ENCRYPTION_KEY must be set in production.");
+    if (config.isProd && config.ALLOW_GENERATED_KEY !== "true") throw new Error("APP_ENCRYPTION_KEY must be set in production.");
     const file = join(config.STORAGE_DIR, ".encryption-key");
     if (!existsSync(file)) {
       mkdirSync(config.STORAGE_DIR, { recursive: true });

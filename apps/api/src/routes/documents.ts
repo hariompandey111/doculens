@@ -60,7 +60,8 @@ documentsRouter.get("/", async (req, res) => {
 });
 
 documentsRouter.post("/", uploadLimiter, receiveFile, async (req, res) => {
-  res.status(201).json({ document: await createDocument(currentUser(req).id, uploaded(req)) });
+  const keepBoth = req.query.keepBoth === "true";
+  res.status(201).json({ document: await createDocument(currentUser(req).id, uploaded(req), { keepBoth }) });
 });
 
 documentsRouter.get("/passages/:chunkId", async (req, res) => {

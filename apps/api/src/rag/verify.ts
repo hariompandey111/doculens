@@ -6,10 +6,11 @@ import type { VerificationIssue } from "@doclens/shared";
  * A sentence that states something is shown only if it
  *   1. cites at least one source that exists,
  *   2. contains no number that is missing from the sources it cites, and
- *   3. shares enough of its wording with those sources to plausibly come from them.
+ *   3. shares enough of its wording with those sources to plausibly come from them, and
+ *   4. does not say "no / not / never" where the sentence it is closest to in the source does not.
  * Anything else is withheld. These are mechanical checks: they catch invented figures, missing
- * or wrong citations and unsupported additions. They cannot catch a cited sentence that
- * reverses the meaning of its source; the citation is there so the user can check that.
+ * or wrong citations, unsupported additions and the plainest reversals. They do not understand
+ * meaning: a subtly wrong paraphrase can pass, and the citation is there so the user can check.
  */
 
 export interface Source {
@@ -81,8 +82,52 @@ const stems = (text: string) =>
 
 const ABSENCE =
   /\b(documents?|sources?|passages?|policy|handbook|agreement|contract|report)\b[^.]{0,40}\b(do(es)? not|don't|doesn't)\s+(say|mention|cover|specify|state|include|contain|provide|address|indicate)|\bnot (mentioned|covered|specified|stated|addressed) in\b|\bno information\b/i;
+/** Words that would let a conclusion ride along with "the documents do not say". */
+const CONCLUDES = /\b(but|however|so|therefore|which means|meaning|thus|hence|although|though|instead|only)\b/i;
+const NEGATION = /\b(no|not|never|none|nothing|without|cannot|neither|nor|prohibited|forbidden|excluded|ineligible|unable|denied)\b|n't\b/i;
 
-export function verifySentence(sentence: string, sources: Source[], question: string): Verdict {
+/** A statement that the documents do not cover something, with no figures or conclusions. */
+export function isPlainAbsence(sentence: string): boolean {
+  return ABSENCE.test(sentence) && !/\d/.test(sentence) && !CONCLUDES.test(sentence);
+}
+
+const wordCount = (s: string) => s.split(/\s+/).filter(Boolean).length;
+
+/**
+ * Headings, lead-ins and table header rows carry no claim and need no citation, but only when
+ * they are short and assert nothing: otherwise they would be a way around the check.
+ */
+function isStructure(bare: string, tableHeader: boolean): boolean {
+  if (!bare || /^\|?[\s:|-]+\|?$/.test(bare)) return true;
+  if (/\d/.test(bare)) return false;
+  if (bare.startsWith("|")) return tableHeader && bare.split("|").every((cell) => wordCount(cell) <= 6);
+  const label = /^#{1,6}\s/.test(bare) || /:\**$/.test(bare);
+  return label && wordCount(bare.replace(/^#{1,6}\s/, "")) <= 8 && !NEGATION.test(bare);
+}
+
+/** A negated claim whose closest sentence in the cited sources is not negated. */
+function contradicts(claim: string, sources: Source[]): boolean {
+  if (!NEGATION.test(claim) || ABSENCE.test(claim)) return false;
+  const words = stems(claim);
+  if (words.length < 2) return false;
+  let best = { score: 0, negated: false };
+  for (const source of sources) {
+    for (const sentence of source.text.split(/\n|(?<=[.!?])\s+/)) {
+      const set = new Set(stems(sentence));
+      const score = words.filter((w) => set.has(w)).length / words.length;
+      const negated = NEGATION.test(sentence);
+      if (score > best.score || (score === best.score && negated)) best = { score, negated };
+    }
+  }
+  return best.score >= 0.6 && !best.negated;
+}
+
+export function verifySentence(
+  sentence: string,
+  sources: Source[],
+  question: string,
+  options: { tableHeader?: boolean } = {},
+): Verdict {
   const cited: number[] = [];
   let unknown = false;
   const text = sentence.replace(MARKER, (_, list: string) => {
@@ -105,18 +150,12 @@ export function verifySentence(sentence: string, sources: Source[], question: st
     .replace(/^\s*(?:[-*+]|\d{1,3}[.)])\s+/, "") // list markers are not claims
     .trim();
 
-  // Structure rather than claims: blank lines, headings, table rules, lead-ins, table headers.
-  const isStructure =
-    !bare ||
-    /^#{1,6}\s/.test(bare) ||
-    /^\|?[\s:|-]+\|?$/.test(bare) ||
-    (!/\d/.test(bare) && (/:\**$/.test(bare) || (bare.startsWith("|") && !cited.length)));
-  if (isStructure) return { keep: true, text, cited };
+  if (isStructure(bare, options.tableHeader ?? false)) return { keep: true, text, cited };
 
   const numbers = numbersIn(bare);
   if (!cited.length) {
     // Saying what is missing needs no source, as long as no figures come with it.
-    if (ABSENCE.test(bare) && !numbers.length && !/\bbut\b|\bhowever\b/i.test(bare)) return { keep: true, text, cited };
+    if (isPlainAbsence(bare)) return { keep: true, text, cited };
     return { keep: false, reason: unknown ? "unknown_source" : "uncited_sentence" };
   }
 
@@ -130,6 +169,7 @@ export function verifySentence(sentence: string, sources: Source[], question: st
     for (const w of stems(question)) support.add(w);
     if (claim.filter((w) => support.has(w)).length / claim.length < 0.25) return { keep: false, reason: "weak_support" };
   }
+  if (contradicts(bare, used)) return { keep: false, reason: "contradicts_source" };
   return { keep: true, text, cited };
 }
 
@@ -138,6 +178,7 @@ const REASONS: Record<VerificationIssue["kind"], string> = {
   unknown_source: "cited a source that does not exist",
   number_not_in_source: "contained a figure that is not in the cited passage",
   weak_support: "did not match the cited passage",
+  contradicts_source: "appeared to contradict the cited passage",
 };
 
 /** What was left out, in plain words. The withheld text itself is never stored or shown. */
