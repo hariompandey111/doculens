@@ -24,7 +24,7 @@ beforeAll(async () => {
     const [ver] = await tx`
       insert into document_versions (document_id, user_id, version_no, filename, mime_type, size_bytes, sha256, status)
       values (${doc!.id}, ${bob}, 1, 'b.txt', 'text/plain', 1, 'x', 'ready') returning id`;
-    const vector = db.toVector(Array.from({ length: 384 }, (_, i) => (i === 0 ? 1 : 0)));
+    const vector = db.toVector(Array.from({ length: 1024 }, (_, i) => (i === 0 ? 1 : 0)));
     const [chunk] = await tx`
       insert into chunks (user_id, document_id, version_id, ordinal, kind, content, search_text, embedding)
       values (${bob}, ${doc!.id}, ${ver!.id}, 0, 'text', 'secret', 'secret', ${vector}::vector) returning id`;

@@ -3,8 +3,8 @@ import { HttpError } from "../lib/http.js";
 import { logger } from "../lib/logger.js";
 
 /**
- * Minimal OpenRouter client (OpenAI-compatible chat completions), written against fetch so
- * that streaming and mid-stream errors are handled explicitly.
+ * Minimal OpenRouter client (OpenAI-compatible chat completions and embeddings), written against
+ * fetch so that streaming and mid-stream errors are handled explicitly.
  *
  * Every request asks OpenRouter to route only to providers that do not collect or train on
  * prompts (provider.data_collection = "deny"): users' documents are sent here, so this is
@@ -39,6 +39,10 @@ export class LlmError extends Error {
 
 const PROVIDER_PREFS = { data_collection: "deny" as const };
 
+/** Failures fixed by saving a key or adding credit; work that failed with them is retried then. */
+export const KEY_REJECTED = "Your OpenRouter key was rejected. Check it in Settings.";
+export const NO_CREDITS = "Your OpenRouter account is out of credits.";
+
 function body(req: ChatRequest, stream: boolean) {
   return JSON.stringify({
     model: req.model,
@@ -64,8 +68,8 @@ function headers(apiKey: string) {
 }
 
 function toLlmError(status: number, message: string): LlmError {
-  if (status === 401) return new LlmError("Your OpenRouter key was rejected. Check it in Settings.", status, "invalid_key");
-  if (status === 402) return new LlmError("Your OpenRouter account is out of credits.", status, "no_credits");
+  if (status === 401) return new LlmError(KEY_REJECTED, status, "invalid_key");
+  if (status === 402) return new LlmError(NO_CREDITS, status, "no_credits");
   if (status === 403) return new LlmError(`OpenRouter refused the request: ${message}`, status, "no_credits");
   if (status === 429) return new LlmError("OpenRouter is rate-limiting this key. Try again in a moment.", status, "rate_limited");
   if (status === 404) return new LlmError(`No privacy-respecting provider is available for this model right now: ${message}`, status, "no_provider");
@@ -79,7 +83,7 @@ const RETRY_DELAYS_MS = [300, 1000];
  * That is safe: no reply means nothing was generated or billed. Errors after a response has
  * started (HTTP errors, a stream that breaks) are not retried.
  */
-async function post(path: string, req: ChatRequest, payload: string): Promise<Response> {
+async function post(path: string, req: { apiKey: string; signal?: AbortSignal }, payload: string): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await fetch(`${config.OPENROUTER_BASE_URL}${path}`, {
@@ -164,6 +168,34 @@ export async function* streamCompletion(req: ChatRequest): AsyncGenerator<string
       if (text) yield text;
     }
   }
+}
+
+export interface EmbeddingRequest {
+  apiKey: string;
+  model: string;
+  input: string[];
+  signal?: AbortSignal;
+}
+
+/** Embeds texts in one request. Vectors come back in the order of the input. */
+export async function createEmbeddings(req: EmbeddingRequest): Promise<number[][]> {
+  const payload = JSON.stringify({ model: req.model, input: req.input, encoding_format: "float", provider: PROVIDER_PREFS });
+  const res = await post("/embeddings", req, payload);
+  if (!res.ok) throw await failure(res);
+  const json = (await res.json()) as {
+    error?: { code?: number; message?: string };
+    data?: { index?: number; embedding?: unknown }[];
+  };
+  if (json.error) throw toLlmError(json.error.code ?? 502, json.error.message ?? "unknown error");
+  const out: number[][] = new Array(req.input.length);
+  for (const [i, item] of (json.data ?? []).entries()) {
+    const index = item.index ?? i;
+    if (Array.isArray(item.embedding) && index >= 0 && index < out.length) out[index] = item.embedding as number[];
+  }
+  if (Array.from(out).some((v) => v === undefined) || (json.data?.length ?? 0) !== req.input.length) {
+    throw new LlmError("The embedding provider returned an incomplete reply.", 502, "provider_error");
+  }
+  return out;
 }
 
 /** Checks a key against OpenRouter before we store it. */

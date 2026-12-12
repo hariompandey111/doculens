@@ -20,7 +20,9 @@ services:
     name: doclens
     runtime: docker
     region: singapore
-    # Web, API, worker and the embedding model share this instance: 512 MB is too small.
+    # Web, API and worker share this instance. They idle at about 130 MB together (embeddings come
+    # from OpenRouter, not a local model), but parsing a large PDF needs headroom. A smaller plan
+    # may do: watch memory while indexing your largest files before changing it.
     plan: 1c-2g
     dockerfilePath: ./deploy/render/Dockerfile
     dockerContext: .

@@ -39,9 +39,12 @@ const chunkText = async (userId: string, documentId: string) =>
 const fileOf = async (userId: string, versionId: string) =>
   storage.filePath(storage.storageKeyFor(userId, versionId));
 
-async function newUser() {
+const KEY = "sk-or-v1-test-abcdefghijklmnop";
+
+async function newUser({ key = true } = {}) {
   const c = app.client();
   const u = await signUp(c);
+  if (key) await c.put("/api/settings/api-key", { apiKey: KEY });
   return { c, ...u };
 }
 
@@ -51,8 +54,8 @@ describe("upload and indexing", () => {
   let docId: string;
   let v1: string;
 
-  it("queues an upload, then indexes it", async () => {
-    ({ c, id: userId } = await newUser());
+  it("queues an upload, and waits for an API key before indexing it", async () => {
+    ({ c, id: userId } = await newUser({ key: false }));
     const res = await c.post("/api/documents", await form("acme-handbook-v1.pdf"));
     expect(res.status).toBe(201);
     expect(res.headers.get("cache-control")).toBe("no-store");
@@ -60,17 +63,45 @@ describe("upload and indexing", () => {
     expect(res.json.document.currentVersion).toBeNull();
     expect(res.json.document.pendingVersion.status).toBe("queued");
 
+    const before = app.fake.embeddingRequests.length;
+    await drain();
+    const { document } = (await c.get(`/api/documents/${docId}`)).json;
+    expect(document.pendingVersion.status).toBe("queued");
+    expect(document.currentVersion).toBeNull();
+    expect(app.fake.embeddingRequests.length).toBe(before); // nothing sent anywhere without a key
+  });
+
+  it("indexes once a key is saved, embedding with that key and a provider that does not collect data", async () => {
+    await c.put("/api/settings/api-key", { apiKey: KEY });
+    const before = app.fake.embeddingRequests.length;
     await drain();
     const { document } = (await c.get(`/api/documents/${docId}`)).json;
     v1 = document.currentVersion.id;
     expect(document.currentVersion).toMatchObject({ status: "ready", versionNo: 1, pageCount: 3 });
     expect(document.pendingVersion).toBeNull();
-    expect(document.summaryStatus).toBe("none"); // no API key yet
     expect(await chunkText(userId, docId)).toContain("18 days of paid annual leave");
+
+    const sent = app.fake.embeddingRequests.slice(before);
+    expect(sent.length).toBeGreaterThan(0);
+    for (const r of sent) {
+      expect(r).toMatchObject({ model: "baai/bge-m3", key: KEY, provider: { data_collection: "deny" } });
+    }
+    expect(sent.flatMap((r) => r.input).length).toBe(document.currentVersion.chunkCount);
   });
 
-  it("writes a summary once a key is saved, with a provider that does not collect data", async () => {
-    await c.put("/api/settings/api-key", { apiKey: "sk-or-v1-test-abcdefghijklmnop" });
+  it("stores each passage with its own vector, whatever order the provider answers in", async () => {
+    const { fakeEmbedding } = await import("./fake-openrouter.js");
+    const rows = await db.withUser(userId, (tx) => tx<{ searchText: string; embedding: string }[]>`
+      select search_text, embedding::text from chunks where document_id = ${docId} order by ordinal`);
+    for (const row of rows) {
+      const stored = JSON.parse(row.embedding) as number[];
+      const expected = fakeEmbedding(row.searchText);
+      expect(stored.length).toBe(1024);
+      expect(stored[expected.indexOf(Math.max(...expected))]).toBeCloseTo(Math.max(...expected), 4);
+    }
+  });
+
+  it("writes a summary with a provider that does not collect data", async () => {
     await drain();
     const { document } = (await c.get(`/api/documents/${docId}`)).json;
     expect(document.summaryStatus).toBe("ready");
@@ -205,4 +236,117 @@ describe("uploading a newer copy as if it were a new document", () => {
     expect(nameKey("vendor-contract.pdf")).not.toBe(nameKey("vendor-invoice.pdf"));
     expect(nameKey("Q3 report.pdf")).not.toBe(nameKey("Q4 report.pdf"));
   });
+});
+
+describe("indexing through OpenRouter", () => {
+  beforeAll(drain); // earlier tests leave uploads queued: they must not use up the failures set here
+
+  const versionOf = async (c: Client, documentId: string) => (await c.get(`/api/documents/${documentId}`)).json.document;
+  /** Makes a version waiting out a back-off claimable now. */
+  const skipWait = (userId: string) =>
+    db.withUser(userId, (tx) => tx`update document_versions set not_before = null where user_id = ${userId}`);
+
+  it("retries later when OpenRouter is busy, then indexes", async () => {
+    const { c, id } = await newUser();
+    app.fake.failEmbeddings(429);
+    const res = await c.post("/api/documents", await form("it-security-policy.md"));
+    await drain();
+    let doc = await versionOf(c, res.json.document.id);
+    expect(doc.pendingVersion).toMatchObject({ status: "queued" });
+    expect(doc.pendingVersion.error).toContain("rate-limiting");
+
+    await skipWait(id);
+    await drain();
+    doc = await versionOf(c, res.json.document.id);
+    expect(doc.currentVersion).toMatchObject({ status: "ready", error: null });
+  });
+
+  it("gives up after three busy attempts, with a reason the user can act on", async () => {
+    const { c, id } = await newUser();
+    app.fake.failEmbeddings(503, 503, 503);
+    const res = await c.post("/api/documents", await form("it-security-policy.md"));
+    for (let i = 0; i < 3; i++) {
+      await skipWait(id);
+      await drain();
+    }
+    const doc = await versionOf(c, res.json.document.id);
+    expect(doc.pendingVersion.status).toBe("failed");
+    expect(doc.pendingVersion.error).toContain("provider");
+  });
+
+  it("fails with a clear reason when the key is rejected, and can be retried after fixing it", async () => {
+    const { c } = await newUser();
+    app.fake.failEmbeddings(401);
+    const res = await c.post("/api/documents", await form("it-security-policy.md"));
+    await drain();
+    let doc = await versionOf(c, res.json.document.id);
+    expect(doc.pendingVersion.status).toBe("failed");
+    expect(doc.pendingVersion.error).toContain("key was rejected");
+
+    expect((await c.post(`/api/documents/${doc.id}/versions/${doc.pendingVersion.id}/retry`)).status).toBe(200);
+    await drain();
+    doc = await versionOf(c, doc.id);
+    expect(doc.currentVersion.status).toBe("ready");
+  });
+
+  it("refuses vectors of the wrong size instead of storing them", async () => {
+    const { c } = await newUser();
+    app.fake.setEmbeddingDimensions(384);
+    try {
+      const res = await c.post("/api/documents", await form("it-security-policy.md"));
+      await drain();
+      const doc = await versionOf(c, res.json.document.id);
+      expect(doc.pendingVersion.status).toBe("failed");
+      expect(doc.currentVersion).toBeNull();
+    } finally {
+      app.fake.setEmbeddingDimensions(1024);
+    }
+  });
+
+  it("re-indexes the live version in place, keeping its summary and answering from one version", async () => {
+    const { c, id } = await newUser();
+    const res = await c.post("/api/documents", await form("it-security-policy.md"));
+    await drain();
+    const before = await versionOf(c, res.json.document.id);
+    expect(before.summaryStatus).toBe("ready");
+
+    // What migration 003 does to every live version: passages dropped, version queued again.
+    await db.withUser(id, async (tx) => {
+      await tx`delete from chunks where version_id = ${before.currentVersion.id}`;
+      await tx`update document_versions set status = 'queued', attempts = 0 where id = ${before.currentVersion.id}`;
+    });
+    const during = await versionOf(c, before.id);
+    expect(during.currentVersion).toMatchObject({ id: before.currentVersion.id, status: "queued" });
+
+    const summaries = app.fake.requests.length;
+    await drain();
+    expect(app.fake.requests.length).toBe(summaries); // the summary is kept, not written again
+    const after = await versionOf(c, before.id);
+    expect(after.currentVersion).toMatchObject({ id: before.currentVersion.id, status: "ready" });
+    expect(after.summaryStatus).toBe("ready");
+    expect(after.summary).toBe(before.summary);
+    expect(await chunkText(id, before.id)).not.toBe("");
+  });
+});
+
+it("explains a saved key that can no longer be read, instead of leaving uploads stuck", async () => {
+  await drain();
+  const { c, id } = await newUser();
+  // What a changed APP_ENCRYPTION_KEY does to keys saved before the change.
+  await db.withUser(id, (tx) => tx`update users set api_key_enc = 'v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA.AAAA' where id = ${id}`);
+  const res = await c.post("/api/documents", await form("it-security-policy.md"));
+  await drain();
+  const { document } = (await c.get(`/api/documents/${res.json.document.id}`)).json;
+  expect(document.pendingVersion.status).toBe("failed");
+  expect(document.pendingVersion.error).toContain("Save it again in Settings");
+
+  const chat = await c.post("/api/chat", { question: "What is the password policy?" });
+  expect(chat.status).toBe(400);
+  expect(chat.json.error).toContain("Save it again in Settings");
+
+  // Saving the key again picks up what failed for that reason, without a retry per document.
+  await c.put("/api/settings/api-key", { apiKey: KEY });
+  await drain();
+  const after = (await c.get(`/api/documents/${res.json.document.id}`)).json.document;
+  expect(after.currentVersion).toMatchObject({ status: "ready" });
 });

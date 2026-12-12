@@ -4,8 +4,10 @@ import { config } from "../config.js";
 import { withUser, type Tx } from "../db/client.js";
 import { badRequest, HttpError, notFound } from "../lib/http.js";
 import { detectType } from "../ingest/index.js";
+import { KEY_REJECTED, NO_CREDITS } from "../llm/openrouter.js";
 import { nameKey } from "./names.js";
 import { deleteFiles, saveFile, storageKeyFor } from "./storage.js";
+import { KEY_UNREADABLE } from "./users.js";
 
 interface VersionRow {
   id: string;
@@ -301,6 +303,17 @@ export async function requestSummary(userId: string, documentId: string): Promis
        where id = ${documentId} and current_version_id is not null and summary_status <> 'running'`;
     if (!res.count) throw badRequest("This document cannot be summarised right now.");
   });
+}
+
+/**
+ * After a key is saved: queues again every version that failed because of the key (rejected,
+ * unreadable, out of credits), so the user does not have to retry each document.
+ */
+export async function retryKeyFailures(userId: string): Promise<void> {
+  const reasons = [KEY_REJECTED, NO_CREDITS, KEY_UNREADABLE];
+  await withUser(userId, (tx) => tx`
+    update document_versions set status = 'queued', error = null, attempts = 0, locked_at = null
+     where status = 'failed' and storage_key is not null and error = any(${reasons}::text[])`);
 }
 
 /** Retries a failed version with the same file. */

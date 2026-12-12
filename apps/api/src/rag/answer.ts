@@ -76,7 +76,7 @@ export async function answerQuestion(input: AskInput): Promise<void> {
     }
 
     emit({ type: "status", stage: "searching" });
-    const found = await retrieve(userId, query, { documentIds: input.documentIds });
+    const found = await retrieve(userId, input.apiKey, query, { documentIds: input.documentIds, signal });
     if (!found.documentsSearched) return await finish(NOTHING_TO_SEARCH, "not_found");
     if (!found.chunks.length || (found.topSimilarity < MIN_SIMILARITY && !found.keywordHits)) {
       return await finish(NOT_FOUND_TEXT, "not_found");

@@ -8,6 +8,9 @@
  *   __error      a stream that fails part-way
  * Any API key containing "invalid" is rejected.
  *
+ * Embeddings are a hashed bag of words: passages that share words with a query are similar and
+ * unrelated text is not. Enough to exercise retrieval without a real model.
+ *
  * Run standalone for manual testing:  npx tsx test/fake-openrouter.ts
  * then start the API with OPENROUTER_BASE_URL=http://127.0.0.1:4111/api/v1
  */
@@ -21,6 +24,27 @@ export interface FakeRequest {
   stream?: boolean;
   max_tokens?: number;
   response_format?: { json_schema?: { name?: string } };
+}
+
+export interface FakeEmbeddingRequest {
+  model: string;
+  input: string[];
+  provider?: { data_collection?: string };
+  key: string;
+}
+
+export const FAKE_EMBEDDING_DIMENSIONS = 1024;
+
+export function fakeEmbedding(text: string, dimensions = FAKE_EMBEDDING_DIMENSIONS): number[] {
+  const v: number[] = new Array<number>(dimensions).fill(0);
+  for (const w of text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []) {
+    let h = 2166136261;
+    for (let i = 0; i < w.length; i++) h = Math.imul(h ^ w.charCodeAt(i), 16777619);
+    v[(h >>> 0) % dimensions]! += 1;
+  }
+  if (!v.some((x) => x !== 0)) v[0] = 1;
+  const norm = Math.hypot(...v);
+  return v.map((x) => x / norm);
 }
 
 const words = (s: string) => new Set((s.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter((w) => !STOP.has(w)));
@@ -68,7 +92,11 @@ async function readBody(req: IncomingMessage): Promise<string> {
 
 export async function startFakeOpenRouter(port = 0) {
   const requests: FakeRequest[] = [];
+  const embeddingRequests: FakeEmbeddingRequest[] = [];
   let drops = 0;
+  /** HTTP statuses to answer the next embedding requests with, in order. */
+  const embeddingFailures: number[] = [];
+  let embeddingDimensions = FAKE_EMBEDDING_DIMENSIONS;
 
   const json = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { "Content-Type": "application/json" });
@@ -85,6 +113,20 @@ export async function startFakeOpenRouter(port = 0) {
     const key = (req.headers.authorization ?? "").replace("Bearer ", "");
     if (!key || key.includes("invalid")) return json(res, 401, { error: { code: 401, message: "Invalid credentials" } });
     if (req.url?.endsWith("/key")) return json(res, 200, { data: { label: "fake", limit_remaining: null } });
+    if (req.url?.endsWith("/embeddings")) {
+      const body = JSON.parse(await readBody(req)) as { model: string; input: string | string[]; provider?: { data_collection?: string } };
+      const input = Array.isArray(body.input) ? body.input : [body.input];
+      embeddingRequests.push({ model: body.model, input, provider: body.provider, key });
+      const failure = embeddingFailures.shift();
+      if (failure) return json(res, failure, { error: { code: failure, message: `fake failure ${failure}` } });
+      return json(res, 200, {
+        object: "list",
+        model: body.model,
+        // Out of order on purpose: clients must place vectors by index.
+        data: input.map((text, index) => ({ object: "embedding", index, embedding: fakeEmbedding(text, embeddingDimensions) })).reverse(),
+        usage: { prompt_tokens: 1, total_tokens: 1 },
+      });
+    }
     if (!req.url?.endsWith("/chat/completions")) return json(res, 404, { error: { message: "not found" } });
 
     const body = JSON.parse(await readBody(req)) as FakeRequest;
@@ -121,6 +163,15 @@ export async function startFakeOpenRouter(port = 0) {
   return {
     url: `http://127.0.0.1:${actual}/api/v1`,
     requests,
+    embeddingRequests,
+    /** Answers the next embedding requests with these HTTP error statuses, one each. */
+    failEmbeddings: (...statuses: number[]) => {
+      embeddingFailures.push(...statuses);
+    },
+    /** Makes embeddings come back with this many dimensions instead of the right number. */
+    setEmbeddingDimensions: (n: number) => {
+      embeddingDimensions = n;
+    },
     /** Closes the next n model connections without answering. */
     dropConnections: (n: number) => {
       drops = n;

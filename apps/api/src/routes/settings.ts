@@ -3,7 +3,7 @@ import { z } from "zod";
 import { currentUser } from "../auth/sessions.js";
 import { CHAT_MODELS } from "../config.js";
 import { checkApiKey } from "../llm/openrouter.js";
-import { requestPendingSummaries } from "../services/documents.js";
+import { requestPendingSummaries, retryKeyFailures } from "../services/documents.js";
 import { getUser, removeApiKey, saveApiKey, setChatModel, toUserDTO } from "../services/users.js";
 
 export const settingsRouter = Router();
@@ -18,7 +18,8 @@ settingsRouter.put("/api-key", async (req, res) => {
   const me = currentUser(req);
   await checkApiKey(apiKey);
   await saveApiKey(me.id, apiKey);
-  // Documents uploaded before the key existed can now get their summaries.
+  // Documents that failed for want of a working key are indexed and summarised now.
+  await retryKeyFailures(me.id);
   await requestPendingSummaries(me.id);
   res.json({ user: toUserDTO(await getUser(me.id)) });
 });

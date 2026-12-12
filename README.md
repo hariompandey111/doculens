@@ -12,8 +12,8 @@ docker compose up --build
 ```
 
 Open <http://localhost:3000>, create an account, and add your own **OpenRouter API key** under
-Settings. No `.env` file is needed. The first build takes a few minutes (it bakes the embedding
-model into the image).
+Settings. No `.env` file is needed. Documents uploaded before a key is saved wait, and are indexed
+once it is.
 
 Sample documents to try are in [apps/api/evals/fixtures](apps/api/evals/fixtures): a two-version
 employee handbook, a contract with a fee table and a hidden instruction to AI, a two-page inventory
@@ -33,17 +33,17 @@ npm test                     # no API key needed: uses a fake model provider
 OPENROUTER_API_KEY=sk-or-... npm run eval
 ```
 
-**Last real-model run:** the 14 eval questions passed (0 wrong, 0 missed) with Gemini 3.8 Flash on
-the sample documents. Those are small, clean files written for this project, so this says the
-pipeline works, not how it does on messy real documents. The default model, Gemini 4 Neon, has not
-been run.
+**Last real-model run (2026-12-12):** the 14 eval questions passed (0 wrong, 0 missed) with the
+default model, Gemini 4 Neon, and `baai/bge-m3` embeddings, on the sample documents. Those are
+small, clean files written for this project, so this says the pipeline works, not how it does on
+messy real documents.
 
 ## What users asked for, and what the app does
 
 | Users said | What happens |
 |---|---|
 | "A wrong answer is worse than no answer, and I need to see where each answer came from." | Every sentence is checked before it is shown (below). Citations open the passage, and the original file at that page. |
-| "My documents are private." | Postgres row-level security on every table holding user content, so a forgotten `WHERE` cannot leak rows. Files are served only to their owner. Embeddings are computed locally. |
+| "My documents are private." | Postgres row-level security on every table holding user content, so a forgotten `WHERE` cannot leak rows. Files are served only to their owner. Model requests, embeddings included, go only to providers that do not collect data. |
 | "I can't have answers coming from the old one." | A new version replaces the old in one transaction, after it is fully indexed. Old passages are deleted. Old answers are marked out of date and kept out of the model's context. Uploading something that looks like a new version asks whether to replace. |
 | "Long PDFs full of tables." | Tables are rebuilt from text positions and never cut mid-row. A table split across chunks or pages repeats its header row. |
 | "Half my documents were written by other people." | Each document gets a summary and topics. Text addressed to AI assistants is flagged to the user and removed from what the model sees. |
@@ -60,7 +60,8 @@ browser ── Next.js (web) ── /api proxy ── Express (api) ── Postg
 
 **Indexing** (a separate worker, so it cannot stall chat):
 parse → remove running headers and footers → chunk without crossing a page → embed with
-`bge-small-en-v1.5` on the CPU → switch the document to the new version.
+`baai/bge-m3` through OpenRouter, with the user's key → switch the document to the new version.
+If OpenRouter is busy, the document waits and is tried again (up to three times).
 
 **Answering:**
 
@@ -88,8 +89,14 @@ database would scale further.
 **Row-level security, on top of application checks.** The API connects as a role that does not own
 the tables. Tests prove cross-user reads, updates, deletes and forged inserts all fail.
 
-**Local embeddings.** Documents are not sent to a third party to be indexed, and there is one less
-key. The cost: a small, English model, weaker than hosted ones; CPU indexing is slower.
+**Embeddings from OpenRouter, with the user's key.** `baai/bge-m3`: multilingual, 1024 dimensions,
+about $0.01 per million tokens, so indexing a long manual costs well under a cent. It replaced a
+local CPU model (`bge-small-en-v1.5`): retrieval is stronger and no longer English-only, indexing is
+faster, and the server no longer needs memory for a model. The costs: whole documents now go to an
+embedding provider (under the same no-collection routing as answers), nothing is indexed until the
+user saves a key, and indexing stops when OpenRouter is down. The model is fixed in code: vectors from
+different models cannot be mixed, so changing it means a migration that re-indexes every document,
+as [003](apps/api/migrations/003_openrouter_embeddings.sql) does.
 
 **Your own OpenRouter key.** Stored AES-256-GCM encrypted, never returned to the browser. Every
 request asks for providers that do not collect prompts (`data_collection: "deny"`). Answers default
@@ -108,7 +115,7 @@ to Gemini 4 Neon; summaries and query rewriting use the cheaper Gemini 4 Hydroge
 | Highlighting inside the PDF | Citations show the extracted passage and open the file at the page. |
 | Reranker | Worth adding once an eval on real documents shows retrieval misses. |
 | Excel, PowerPoint, HTML | Each needs its own table-aware parser. |
-| Languages other than English | The embedding model and keyword search are English. |
+| Languages other than English | Vector search handles them, but keyword search and the sentence checks are tuned for English. |
 
 ## Biggest risks
 
@@ -124,10 +131,10 @@ to Gemini 4 Neon; summaries and query rewriting use the cheaper Gemini 4 Hydroge
 4. **Prompt injection is reduced, not solved.** Removing AI-directed lines is pattern matching and
    can be evaded. What limits the damage: no tools, no links or images in answers, a strict CSP,
    and the sentence checks.
-5. **Privacy boundaries.** Matching passages (and, for summaries, document text) go to OpenRouter
-   providers, under no-collection routing but not zero data retention. Files are not encrypted on
-   disk, so whoever runs the server can read them. Deleted data can survive in backups and, until
-   vacuumed, in database pages.
+5. **Privacy boundaries.** Whole documents (to be embedded and summarised) and matching passages
+   (to answer) go to OpenRouter providers, under no-collection routing but not zero data
+   retention. Files are not encrypted on disk, so whoever runs the server can read them. Deleted
+   data can survive in backups and, until vacuumed, in database pages.
 6. **Scale.** One API, one worker, local disk. Object storage and more workers come next.
 
 ## Deploying
@@ -146,8 +153,9 @@ open the service URL and sign up.
 
 Things to know:
 
-- **Paid plan.** Render disks need a paid web service, and the web app, API and embedding model
-  together need about 2 GB of memory (`1c-2g`).
+- **Paid plan.** Render disks need a paid web service. The blueprint asks for `1c-2g`. The web
+  app, API and worker idle at about 130 MB together, so a smaller plan may be enough; check memory
+  while indexing your largest PDFs before you downgrade.
 - **Why one service:** a Render disk attaches to one service only, and both the API and the worker
   read uploaded files.
 - **Brief downtime on each deploy:** Render stops the old instance before starting the new one when

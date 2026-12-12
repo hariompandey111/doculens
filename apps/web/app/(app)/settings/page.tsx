@@ -68,7 +68,7 @@ export default function SettingsPage() {
 
         <Section icon={<KeyRound className="size-4" />} title="OpenRouter API key">
           <p className="text-sm leading-relaxed text-ink-500">
-            DocLens uses your own key to write answers and summaries. It is checked, stored encrypted and never shown again. Create one at{" "}
+            DocLens uses your own key to index your documents and to write answers and summaries. It is checked, stored encrypted and never shown again. Create one at{" "}
             <a className="font-medium text-iris-700 hover:underline" href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">
               openrouter.ai/keys
             </a>
@@ -81,7 +81,7 @@ export default function SettingsPage() {
                 A key ending in <code className="rounded bg-white/70 px-1.5 py-0.5 font-mono text-xs">{user.apiKeyLast4}</code> is saved.
               </span>
             ) : (
-              <span>No key saved yet. You can upload documents, but not ask questions.</span>
+              <span>No key saved yet. You can upload documents now: they are indexed once you save a key, and then you can ask questions.</span>
             )}
           </div>
           <form
