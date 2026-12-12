@@ -68,6 +68,7 @@ async function readBody(req: IncomingMessage): Promise<string> {
 
 export async function startFakeOpenRouter(port = 0) {
   const requests: FakeRequest[] = [];
+  let drops = 0;
 
   const json = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { "Content-Type": "application/json" });
@@ -75,6 +76,12 @@ export async function startFakeOpenRouter(port = 0) {
   };
 
   const server = createServer(async (req, res) => {
+    // Simulates a network failure: the connection closes before any response.
+    if (drops > 0 && req.url?.endsWith("/chat/completions")) {
+      drops--;
+      req.socket.destroy();
+      return;
+    }
     const key = (req.headers.authorization ?? "").replace("Bearer ", "");
     if (!key || key.includes("invalid")) return json(res, 401, { error: { code: 401, message: "Invalid credentials" } });
     if (req.url?.endsWith("/key")) return json(res, 200, { data: { label: "fake", limit_remaining: null } });
@@ -114,6 +121,10 @@ export async function startFakeOpenRouter(port = 0) {
   return {
     url: `http://127.0.0.1:${actual}/api/v1`,
     requests,
+    /** Closes the next n model connections without answering. */
+    dropConnections: (n: number) => {
+      drops = n;
+    },
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }

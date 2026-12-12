@@ -98,6 +98,17 @@ describe("asking questions", () => {
     expect(message.content).not.toContain("18 days");
   });
 
+  it("retries when the connection to the provider drops, and explains if it keeps failing", async () => {
+    app.fake.dropConnections(1);
+    const recovered = await ask(c, "How many days of paid annual leave do employees receive?");
+    expect(recovered.message.verdict).toBe("verified");
+
+    app.fake.dropConnections(10);
+    const failed = await ask(c, "How many days of paid annual leave do employees receive?");
+    expect(failed.events.at(-1)).toMatchObject({ type: "error", message: expect.stringContaining("Could not reach OpenRouter") });
+    app.fake.dropConnections(0);
+  });
+
   it("reports a provider failure instead of a partial answer", async () => {
     const { events } = await ask(c, "__error how much annual leave?");
     expect(events.at(-1)).toMatchObject({ type: "error" });

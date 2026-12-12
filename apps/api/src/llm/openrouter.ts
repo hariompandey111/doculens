@@ -1,5 +1,6 @@
 import { config } from "../config.js";
 import { HttpError } from "../lib/http.js";
+import { logger } from "../lib/logger.js";
 
 /**
  * Minimal OpenRouter client (OpenAI-compatible chat completions), written against fetch so
@@ -71,6 +72,36 @@ function toLlmError(status: number, message: string): LlmError {
   return new LlmError(`The model provider failed: ${message}`, status, "provider_error");
 }
 
+const RETRY_DELAYS_MS = [300, 1000];
+
+/**
+ * POSTs to OpenRouter, retrying when the connection fails before any response arrives.
+ * That is safe: no reply means nothing was generated or billed. Errors after a response has
+ * started (HTTP errors, a stream that breaks) are not retried.
+ */
+async function post(path: string, req: ChatRequest, payload: string): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetch(`${config.OPENROUTER_BASE_URL}${path}`, {
+        method: "POST",
+        headers: headers(req.apiKey),
+        body: payload,
+        signal: req.signal,
+      });
+    } catch (err) {
+      if (req.signal?.aborted) throw new LlmError("Request cancelled.", 499, "aborted");
+      const cause = (err as { cause?: { code?: string; message?: string } }).cause;
+      const reason = cause?.code ?? cause?.message ?? (err as Error).message;
+      const delay = RETRY_DELAYS_MS[attempt];
+      logger.warn({ reason, attempt: attempt + 1, retrying: delay !== undefined }, "could not reach OpenRouter");
+      if (delay === undefined) {
+        throw new LlmError("Could not reach OpenRouter. Check the server's internet connection and try again.", 502, "provider_error");
+      }
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+}
+
 async function failure(res: Response): Promise<LlmError> {
   let message = res.statusText;
   try {
@@ -83,12 +114,7 @@ async function failure(res: Response): Promise<LlmError> {
 }
 
 export async function complete(req: ChatRequest): Promise<string> {
-  const res = await fetch(`${config.OPENROUTER_BASE_URL}/chat/completions`, {
-    method: "POST",
-    headers: headers(req.apiKey),
-    body: body(req, false),
-    signal: req.signal,
-  });
+  const res = await post("/chat/completions", req, body(req, false));
   if (!res.ok) throw await failure(res);
   const json = (await res.json()) as {
     error?: { code?: number; message?: string };
@@ -100,23 +126,21 @@ export async function complete(req: ChatRequest): Promise<string> {
 
 /** Streams text deltas. Throws LlmError for errors before or during the stream. */
 export async function* streamCompletion(req: ChatRequest): AsyncGenerator<string> {
-  let res: Response;
-  try {
-    res = await fetch(`${config.OPENROUTER_BASE_URL}/chat/completions`, {
-      method: "POST",
-      headers: headers(req.apiKey),
-      body: body(req, true),
-      signal: req.signal,
-    });
-  } catch (err) {
-    if (req.signal?.aborted) throw new LlmError("Request cancelled.", 499, "aborted");
-    throw new LlmError(`Could not reach OpenRouter: ${(err as Error).message}`, 502, "provider_error");
-  }
+  const res = await post("/chat/completions", req, body(req, true));
   if (!res.ok || !res.body) throw await failure(res);
 
   const decoder = new TextDecoder();
   let buffer = "";
-  for await (const part of res.body as unknown as AsyncIterable<Uint8Array>) {
+  const parts = (async function* () {
+    try {
+      yield* res.body as unknown as AsyncIterable<Uint8Array>;
+    } catch (err) {
+      if (req.signal?.aborted) throw new LlmError("Request cancelled.", 499, "aborted");
+      logger.warn({ reason: (err as Error).message }, "OpenRouter stream broke");
+      throw new LlmError("The connection to OpenRouter dropped while answering. Please ask again.", 502, "provider_error");
+    }
+  })();
+  for await (const part of parts) {
     buffer += decoder.decode(part, { stream: true });
     let newline: number;
     while ((newline = buffer.indexOf("\n")) >= 0) {
