@@ -74,7 +74,7 @@ describe("upload and indexing", () => {
     await drain();
     const { document } = (await c.get(`/api/documents/${docId}`)).json;
     expect(document.summaryStatus).toBe("ready");
-    expect(document.summary).toContain("acme-handbook-v1");
+    expect(document.summary).toContain("acme-handbook");
     expect(document.suggestedQuestions.length).toBeGreaterThan(0);
     expect(app.fake.requests.at(-1)!.provider?.data_collection).toBe("deny");
   });
@@ -133,7 +133,7 @@ describe("upload and indexing", () => {
       expect(res.status).toBe(404);
     }
     expect((await other.get("/api/documents")).json.documents).toEqual([]);
-    expect((await c.get(`/api/documents/${docId}`)).json.document.title).toBe("acme-handbook-v1");
+    expect((await c.get(`/api/documents/${docId}`)).json.document.title).toBe("acme-handbook");
   });
 
   it("deletes the document, its passages, embeddings and files", async () => {

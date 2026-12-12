@@ -1,0 +1,9 @@
+**/node_modules
+**/.next
+**/dist
+**/.model-cache
+**/storage
+**/*.tsbuildinfo
+.git
+.env
+.env.*

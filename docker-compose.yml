@@ -1,6 +1,25 @@
-# One command: docker compose up --build
-# Passwords below are for the local database inside the compose network only. For any real
-# deployment, set them (and APP_ENCRYPTION_KEY) in a .env file; see .env.example.
+# One command: docker compose up --build   then open http://localhost:3000
+#
+# Works with no .env file. The default passwords are for this local stack only; for anything
+# reachable by others, set them and APP_ENCRYPTION_KEY in .env (see .env.example).
+
+x-api: &api
+  build:
+    context: .
+    dockerfile: apps/api/Dockerfile
+  image: doclens-api
+  volumes:
+    - app-data:/data/storage
+  environment: &api-env
+    DATABASE_URL: postgres://doclens_app:${DOCLENS_APP_PASSWORD:-app-local-only}@db:5432/doclens
+    APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-}
+    ALLOW_GENERATED_KEY: "true"
+    WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+    # Plain http on localhost. Set to "true" behind https.
+    COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    TRUST_PROXY: "1"
+    # Point at test/fake-openrouter.ts to try the app without a key.
+    OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-}
 
 services:
   db:
@@ -16,13 +35,55 @@ services:
       - db-data:/var/lib/postgresql/data
       - ./docker/postgres/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
     ports:
-      # Bound to localhost only, for running the API and tests outside Docker during development.
-      - "127.0.0.1:5433:5432"
+      # Localhost only, for running tests and the API outside Docker during development.
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d doclens"]
+      # Over TCP: the temporary server that runs the init script only listens on a socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d doclens"]
       interval: 3s
       timeout: 3s
+      retries: 30
+
+  migrate:
+    <<: *api
+    command: ["node", "dist/db/migrate.js"]
+    environment:
+      MIGRATION_DATABASE_URL: postgres://doclens_owner:${DOCLENS_OWNER_PASSWORD:-owner-local-only}@db:5432/doclens
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *api
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 4s
       retries: 20
+
+  worker:
+    <<: *api
+    command: ["node", "dist/worker.js"]
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
 
 volumes:
   db-data:
+  app-data:

@@ -55,7 +55,7 @@ describe("asking questions", () => {
     expect(message.verdict).toBe("verified");
     expect(message.content).toContain("18 days");
     expect(streamed.trim()).toBe(message.content);
-    expect(message.citations[0]).toMatchObject({ n: 1, documentTitle: "acme-handbook-v1", pageStart: 1, state: "live" });
+    expect(message.citations[0]).toMatchObject({ n: 1, documentTitle: "acme-handbook", pageStart: 1, state: "live" });
     const passage = await c.get(`/api/documents/passages/${message.citations[0]!.chunkId}`);
     expect(passage.json.passage.content).toContain("18");
   });

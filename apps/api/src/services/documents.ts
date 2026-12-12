@@ -109,8 +109,10 @@ function cleanFilename(name: string): string {
   return name.replace(/[\u0000-\u001f\\/]/g, "_").slice(0, 200) || "document";
 }
 
+/** The filename without its extension or a trailing version marker: the version is shown separately. */
 function titleFromFilename(filename: string): string {
-  return filename.replace(/\.[A-Za-z0-9]{1,8}$/, "").replace(/[_]+/g, " ").trim() || filename;
+  const base = filename.replace(/\.[A-Za-z0-9]{1,8}$/, "").replace(/[_]+/g, " ").trim();
+  return base.replace(/[\s-]*(\bv|\bver|\bversion|\brev)\.?\s*\d+(\.\d+)*$/i, "").trim() || base || filename;
 }
 
 function validate(file: UploadedFile) {
